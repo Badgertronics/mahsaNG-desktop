@@ -246,6 +246,8 @@ class MasqueDialog(QDialog, WorkerMixin):
         self.btn_gen.clicked.connect(self._generate_masque)
         top.addWidget(self.spinner)
         top.addWidget(self.btn_gen, 1)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        top.addWidget(HelpBadge(tr_help("masque", lang), self))
         root.addLayout(top)
 
         self.lbl_status = QLabel("Runs natively inside Mahsa Xray-core (no external usque binary required).")

@@ -43,7 +43,9 @@ from mahsa.constants import (
     XHTTP_MODES,
     XTLS_FLOWS,
 )
+from mahsa.i18n import tr_help
 from mahsa.models import ServerProfile
+from mahsa.ui.widgets.modern_controls import HelpBadge
 
 
 class ServerEditorDialog(QDialog):
@@ -66,6 +68,11 @@ class ServerEditorDialog(QDialog):
         self.resize(560, 620)
 
         root = QVBoxLayout(self)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("server_editor", lang), self))
+        root.addLayout(hdr)
         self.extra_widgets: dict[str, QWidget] = {}
 
         if proto == ProtocolType.CUSTOM:

@@ -35,6 +35,7 @@ from mahsa.core.system_net import (
     icmp_ping,
     resolve_dns_direct,
 )
+from mahsa.i18n import tr_help
 from mahsa.services.scanners import DnsScanResult, IpScanResult, scan_cdn_ips, scan_dns_servers
 from mahsa.services.speedtest import SpeedTestResult, run_updl_speedtest
 from mahsa.services.telegram_proxy import (
@@ -43,6 +44,7 @@ from mahsa.services.telegram_proxy import (
     local_socks_tg_link,
     ping_telegram_proxies,
 )
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.widgets.qr_dialog import QRShareDialog
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
@@ -92,6 +94,8 @@ class CdnIpScannerDialog(QDialog, WorkerMixin):
         ctrl.addWidget(self.spinner)
         ctrl.addWidget(self.btn_start)
         ctrl.addWidget(self.btn_stop)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        ctrl.addWidget(HelpBadge(tr_help("ip_scanner", lang), self))
         root.addLayout(ctrl)
 
         self.progress = QProgressBar()
@@ -231,6 +235,8 @@ class DnsScannerDialog(QDialog, WorkerMixin):
         top.addWidget(QLabel("Test Domain:"))
         top.addWidget(self.ed_domain, 1)
         top.addWidget(self.btn_scan)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        top.addWidget(HelpBadge(tr_help("dns_scanner", lang), self))
         root.addLayout(top)
 
         self.table = QTableWidget(0, 6)
@@ -312,6 +318,8 @@ class TelegramProxyDialog(QDialog, WorkerMixin):
         top.addWidget(self.spinner)
         top.addWidget(self.btn_fetch)
         top.addWidget(btn_local)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        top.addWidget(HelpBadge(tr_help("telegram_proxy", lang), self))
         root.addLayout(top)
 
         self.table = QTableWidget(0, 4)
@@ -397,6 +405,8 @@ class NetworkToolsDialog(QDialog, WorkerMixin):
         target_row.addWidget(self.ed_host, 1)
         target_row.addWidget(QLabel("Port:"))
         target_row.addWidget(self.sp_port)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        target_row.addWidget(HelpBadge(tr_help("network_tools", lang), self))
         root.addLayout(target_row)
 
         row1 = QHBoxLayout()
@@ -500,6 +510,8 @@ class SpeedTestDialog(QDialog, WorkerMixin):
         self.lbl_res.setWordWrap(True)
         row_st.addWidget(self.spinner)
         row_st.addWidget(self.lbl_res, 1)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        row_st.addWidget(HelpBadge(tr_help("speed_test", lang), self))
         root.addLayout(row_st)
 
         btns = QHBoxLayout()

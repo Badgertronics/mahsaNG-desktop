@@ -265,9 +265,13 @@ class DonateConfigDialog(QDialog):
         self.resize(500, 380)
 
         root = QVBoxLayout(self)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
         lbl = QLabel("Validate and prepare a V2Ray/Xray config to share or donate:")
         lbl.setWordWrap(True)
-        root.addWidget(lbl)
+        hdr.addWidget(lbl, 1)
+        hdr.addWidget(HelpBadge(tr_help("donate", lang), self))
+        root.addLayout(hdr)
 
         self.ed_uri = QPlainTextEdit()
         if selected and selected.protocol != "custom":

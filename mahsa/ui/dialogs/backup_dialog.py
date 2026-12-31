@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.backup import BackupError, export_backup, restore_backup
+from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
+from mahsa.ui.widgets.modern_controls import HelpBadge
 
 
 class BackupRestoreDialog(QDialog):
@@ -29,12 +31,15 @@ class BackupRestoreDialog(QDialog):
         self.resize(460, 260)
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
         info = QLabel(
             "Back up all servers, subscriptions, settings, routing rules, and Internal WARP profile "
             "into a single file. Optionally enter a password to encrypt with AES-256-GCM."
         )
         info.setWordWrap(True)
-        root.addWidget(info)
+        hdr.addWidget(info, 1)
+        hdr.addWidget(HelpBadge(tr_help("backup", storage.settings.language), self))
+        root.addLayout(hdr)
 
         form = QFormLayout()
         self.ed_password = QLineEdit()

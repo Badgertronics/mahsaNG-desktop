@@ -40,13 +40,53 @@ class ServerTableModel(QAbstractTableModel):
         self._servers: list[ServerProfile] = []
         self._id_to_row: dict[str, int] = {}
         self._active_id: str = ""
+        self._sort_column: int = -1
+        self._sort_order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
+
+    def _sort_servers_inplace(self) -> None:
+        if self._sort_column < 0 or not self._servers:
+            return
+        reverse = self._sort_order == Qt.SortOrder.DescendingOrder
+        col = self._sort_column
+        if col == 0:
+            self._servers.sort(key=lambda s: s.protocol.lower(), reverse=reverse)
+        elif col == 1:
+            self._servers.sort(key=lambda s: (s.remarks or "").lower(), reverse=reverse)
+        elif col == 2:
+            self._servers.sort(key=lambda s: ((s.address or "").lower(), int(s.port or 0)), reverse=reverse)
+        elif col == 3:
+            self._servers.sort(key=lambda s: (s.network or "", s.tls or ""), reverse=reverse)
+        elif col == 4:
+            def _lat_key(s: ServerProfile) -> tuple[int, int]:
+                ms = s.latency_ms
+                if ms > 0:
+                    return (0, ms)
+                if ms == 0:
+                    return (1, 999999)
+                return (2, 999999)
+            self._servers.sort(key=_lat_key, reverse=reverse)
 
     def set_servers(self, servers: list[ServerProfile], active_id: str = "") -> None:
         self.beginResetModel()
         self._servers = list(servers)
-        self._id_to_row = {s.id: idx for idx, s in enumerate(self._servers)}
         self._active_id = active_id
+        self._sort_servers_inplace()
+        self._id_to_row = {s.id: idx for idx, s in enumerate(self._servers)}
         self.endResetModel()
+
+    def set_active_id(self, active_id: str) -> None:
+        """O(1) active-indicator update — preserves sorting, scroll position, and selection."""
+        prev_id = self._active_id
+        if prev_id == active_id:
+            return
+        self._active_id = active_id
+        roles = [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.FontRole]
+        for sid in (prev_id, active_id):
+            if sid:
+                row = self._id_to_row.get(sid)
+                if row is not None and row < len(self._servers):
+                    idx = self.index(row, 1)
+                    self.dataChanged.emit(idx, idx, roles)
 
     def update_latency(self, server_id: str, latency_ms: int) -> bool:
         """Update ONLY the single Ping cell for `server_id` in O(1) without resetting or lagging the table."""
@@ -60,27 +100,12 @@ class ServerTableModel(QAbstractTableModel):
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
         """Blazing-fast native Python sort (<5ms for 12,708 rows) instead of C++<->Python proxy lessThan."""
+        self._sort_column = column
+        self._sort_order = order
         if not self._servers:
             return
-        reverse = order == Qt.SortOrder.DescendingOrder
         self.layoutAboutToBeChanged.emit()
-        if column == 0:
-            self._servers.sort(key=lambda s: s.protocol.lower(), reverse=reverse)
-        elif column == 1:
-            self._servers.sort(key=lambda s: (s.remarks or "").lower(), reverse=reverse)
-        elif column == 2:
-            self._servers.sort(key=lambda s: ((s.address or "").lower(), int(s.port or 0)), reverse=reverse)
-        elif column == 3:
-            self._servers.sort(key=lambda s: (s.network or "", s.tls or ""), reverse=reverse)
-        elif column == 4:
-            def _lat_key(s: ServerProfile) -> tuple[int, int]:
-                ms = s.latency_ms
-                if ms > 0:
-                    return (0, ms)
-                if ms == 0:
-                    return (1, 999999)
-                return (2, 999999)
-            self._servers.sort(key=_lat_key, reverse=reverse)
+        self._sort_servers_inplace()
         self._id_to_row = {s.id: i for i, s in enumerate(self._servers)}
         self.layoutChanged.emit()
 
@@ -288,6 +313,7 @@ class ServerTableWidget(QTableView):
         header = self.horizontalHeader()
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(0, 108)
@@ -315,6 +341,10 @@ class ServerTableWidget(QTableView):
     def update_server_latency(self, server_id: str, latency_ms: int) -> None:
         """O(1) live cell update — zero table rebuild, butter-smooth for 12,000+ configs."""
         self._model.update_latency(server_id, latency_ms)
+
+    def set_active_server(self, active_id: str) -> None:
+        """O(1) active badge update — preserves user sorting, selection, and scroll position."""
+        self._model.set_active_id(active_id)
 
     def rowCount(self) -> int:
         return self._model.rowCount()

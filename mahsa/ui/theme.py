@@ -9,6 +9,28 @@ QMainWindow, QDialog, QWidget {
     font-family: "Segoe UI", "Inter", "Vazirmatn", "Microsoft YaHei UI", sans-serif;
     font-size: 13px;
 }
+QLabel, QCheckBox, QRadioButton {
+    background-color: transparent;
+}
+QLabel#speedPill {
+    background-color: #151e30;
+    border: 1px solid #233047;
+    border-radius: 12px;
+    padding: 4px 12px;
+    color: #94a3b8;
+    font-weight: 600;
+}
+QPushButton#statusBtn {
+    background: transparent;
+    border: none;
+    text-align: left;
+    padding: 4px 6px;
+    color: #cbd5e1;
+}
+QPushButton#statusBtn:hover {
+    color: #34d399;
+    background: transparent;
+}
 QFrame#sidebar {
     background-color: #0d1321;
     border-right: 1px solid #1b2437;
@@ -80,8 +102,76 @@ QPushButton#primaryBtn {
     border: none;
     font-weight: 600;
 }
+QPushButton#addIconBtn {
+    background-color: #059669;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 0px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 32px;
+    max-height: 32px;
+}
+QPushButton#addIconBtn:hover {
+    background-color: #10b981;
+}
+QPushButton#iconBtn {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 0px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 32px;
+    max-height: 32px;
+}
+QPushButton#iconBtn:hover {
+    background-color: #f1f5f9;
+    border-color: #059669;
+}
+QPushButton#addIconBtn::menu-indicator, QPushButton#iconBtn::menu-indicator {
+    image: none;
+    width: 0px;
+    height: 0px;
+}
 QPushButton#primaryBtn:hover {
     background-color: #10b981;
+}
+QPushButton#addIconBtn {
+    background-color: #059669;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 0px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 32px;
+    max-height: 32px;
+}
+QPushButton#addIconBtn:hover {
+    background-color: #10b981;
+}
+QPushButton#iconBtn {
+    background-color: #151e30;
+    color: #e2e8f0;
+    border: 1px solid #233047;
+    border-radius: 8px;
+    padding: 0px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 32px;
+    max-height: 32px;
+}
+QPushButton#iconBtn:hover {
+    background-color: #1d2940;
+    border-color: #10b981;
+}
+QPushButton#addIconBtn::menu-indicator, QPushButton#iconBtn::menu-indicator {
+    image: none;
+    width: 0px;
+    height: 0px;
 }
 QPushButton#dangerBtn {
     background-color: #dc2626;
@@ -280,6 +370,28 @@ QMainWindow, QDialog, QWidget {
     font-family: "Segoe UI", "Inter", "Vazirmatn", "Microsoft YaHei UI", sans-serif;
     font-size: 13px;
 }
+QLabel, QCheckBox, QRadioButton {
+    background-color: transparent;
+}
+QLabel#speedPill {
+    background-color: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 4px 12px;
+    color: #475569;
+    font-weight: 600;
+}
+QPushButton#statusBtn {
+    background: transparent;
+    border: none;
+    text-align: left;
+    padding: 4px 6px;
+    color: #334155;
+}
+QPushButton#statusBtn:hover {
+    color: #059669;
+    background: transparent;
+}
 QFrame#sidebar {
     background-color: #f1f5f9;
     border-right: 1px solid #e2e8f0;
@@ -342,6 +454,40 @@ QPushButton#primaryBtn {
     color: #ffffff;
     border: none;
     font-weight: 600;
+}
+QPushButton#addIconBtn {
+    background-color: #059669;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 0px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 32px;
+    max-height: 32px;
+}
+QPushButton#addIconBtn:hover {
+    background-color: #10b981;
+}
+QPushButton#iconBtn {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 0px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 32px;
+    max-height: 32px;
+}
+QPushButton#iconBtn:hover {
+    background-color: #f1f5f9;
+    border-color: #059669;
+}
+QPushButton#addIconBtn::menu-indicator, QPushButton#iconBtn::menu-indicator {
+    image: none;
+    width: 0px;
+    height: 0px;
 }
 QPushButton#dangerBtn {
     background-color: #dc2626;

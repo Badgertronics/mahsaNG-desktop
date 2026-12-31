@@ -1,8 +1,9 @@
-"""QR Code generation (for server/LAN sharing) and decoding (from image file)."""
+"""QR Code generation (with auto-compaction for large JSON configs) and decoding."""
 
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 from PIL import Image
@@ -14,17 +15,40 @@ try:
 except ImportError:  # pragma: no cover
     HAS_QRCODE = False
 
+MAX_QR_BYTES = 2953
 
-def generate_qr_png_bytes(data: str, box_size: int = 8, border: int = 2) -> bytes:
+
+def compact_qr_payload(data: str) -> str:
+    """Minify JSON configs before QR encoding to cut matrix density by ~40%."""
+    stripped = (data or "").strip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        try:
+            obj = json.loads(stripped)
+            return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        except Exception:
+            pass
+    return data
+
+
+def generate_qr_png_bytes(data: str, box_size: int = 10, border: int = 4) -> bytes:
     if not HAS_QRCODE:
         raise RuntimeError("qrcode package is not installed. Run: pip install qrcode")
+    payload = compact_qr_payload(data)
+    payload_len = len(payload.encode("utf-8"))
+    if payload_len > MAX_QR_BYTES:
+        raise ValueError(
+            f"Config is too large for a single QR code ({payload_len} bytes > {MAX_QR_BYTES} bytes max). "
+            "Use 'Copy URI' or export as JSON instead."
+        )
+    # Use lower error correction for dense payloads (>450 bytes) so modules stay large and scannable
+    ec = qrcode.constants.ERROR_CORRECT_L if payload_len > 450 else qrcode.constants.ERROR_CORRECT_M
     qr = qrcode.QRCode(
         version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        error_correction=ec,
         box_size=box_size,
         border=border,
     )
-    qr.add_data(data)
+    qr.add_data(payload)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")
     buf = io.BytesIO()

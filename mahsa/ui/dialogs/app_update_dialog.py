@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa import __app_name__, __version__
+from mahsa.i18n import tr_help
 from mahsa.services.updater import (
     GITHUB_RELEASES_URL,
     UpdateInfo,
@@ -30,6 +31,7 @@ from mahsa.services.updater import (
     open_downloaded_folder,
 )
 from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -51,8 +53,10 @@ class AppUpdateDialog(QDialog, WorkerMixin):
         self.spinner = SpinnerWidget(20, "#34d399", self)
         self.lbl_title = QLabel(f"Current Version: v{__version__}")
         self.lbl_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #34d399;")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr.addWidget(self.spinner)
         hdr.addWidget(self.lbl_title, 1)
+        hdr.addWidget(HelpBadge(tr_help("app_update", lang), self))
         root.addLayout(hdr)
 
         self.lbl_status = QLabel("Checking GitHub for the latest release...")

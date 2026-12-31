@@ -98,7 +98,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.tun_mgr = TunManager(self.storage.bin_dir)
         self.rotator = RotatingConfigEngine(
             self.storage,
-            check_health_fn=lambda: test_http_delay(self.storage.settings.http_port, timeout=6.0),
+            check_health_fn=lambda: test_http_delay(self.core.active_http_port, timeout=6.0),
             switch_server_fn=lambda srv: self.rotate_requested.emit(srv),
             log_fn=self.core.emit_log,
         )
@@ -300,7 +300,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         tb_l.setSpacing(6)
 
         self.btn_add = QPushButton(get_icon("add", "#ffffff", 16), "")
-        self.btn_add.setObjectName("primaryBtn")
+        self.btn_add.setObjectName("addIconBtn")
         self.btn_add.setToolTip("Add / Import Config (Ctrl+V clipboard)")
         self.btn_add.setMenu(self._build_add_menu())
 
@@ -309,22 +309,27 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.ed_search.textChanged.connect(lambda _: self.refresh_server_list())
 
         self.btn_ping_quick = QPushButton(get_icon("ping", "#38bdf8", 16), "")
+        self.btn_ping_quick.setObjectName("iconBtn")
         self.btn_ping_quick.setToolTip("TCP Ping Selected / All (Ctrl+P)")
         self.btn_ping_quick.clicked.connect(self.tcping_selected_or_all)
 
         self.btn_realping_quick = QPushButton(get_icon("speed", "#34d399", 16), "")
+        self.btn_realping_quick.setObjectName("iconBtn")
         self.btn_realping_quick.setToolTip("Real Delay Test Selected / All (Ctrl+R)")
         self.btn_realping_quick.clicked.connect(self.realping_selected_or_all)
 
         self.btn_sort_quick = QPushButton(get_icon("sort", "#a78bfa", 16), "")
+        self.btn_sort_quick.setObjectName("iconBtn")
         self.btn_sort_quick.setToolTip("Sort by Ping (Ctrl+S)")
         self.btn_sort_quick.clicked.connect(self.sort_by_results)
 
         self.btn_filter = QPushButton(get_icon("filter", "#94a3b8", 16), "")
+        self.btn_filter.setObjectName("iconBtn")
         self.btn_filter.setToolTip("Filter Protocols & Results")
         self.btn_filter.clicked.connect(self.open_filter_dialog)
 
         self.btn_fragment = QPushButton(get_icon("fragment", "#fbbf24", 16), "")
+        self.btn_fragment.setObjectName("iconBtn")
         self.btn_fragment.setToolTip("Fragment / Fake Host / WARP Chaining (Ctrl+G)")
         self.btn_fragment.clicked.connect(self.open_global_fragment_dialog)
 
@@ -338,6 +343,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.cb_mode.currentIndexChanged.connect(self._on_mode_changed)
 
         self.btn_tools = QPushButton(get_icon("tools", "#34d399", 16), "")
+        self.btn_tools.setObjectName("iconBtn")
         self.btn_tools.setToolTip("Tools & Bulk Actions")
         self.btn_tools.setMenu(self._build_tools_menu())
 
@@ -363,11 +369,17 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.loading_banner = LoadingBanner(self)
         right_l.addWidget(self.loading_banner)
 
-        # Subscription Group Tabs
+        # Subscription Group Tabs + '?' Help Badge
+        sub_row_w = QWidget()
+        sub_row_l = QHBoxLayout(sub_row_w)
+        sub_row_l.setContentsMargins(10, 2, 12, 0)
+        sub_row_l.setSpacing(6)
         self.sub_tabs = QTabBar()
         self.sub_tabs.setExpanding(False)
         self.sub_tabs.currentChanged.connect(self._on_sub_tab_changed)
-        right_l.addWidget(self.sub_tabs)
+        sub_row_l.addWidget(self.sub_tabs, 1)
+        sub_row_l.addWidget(self._make_help_badge("sub_tabs"))
+        right_l.addWidget(sub_row_w)
 
         # Server Table + Header Strip with '?' Help Badge
         content_wrap = QWidget()
@@ -410,15 +422,17 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.conn_spinner = SpinnerWidget(18, "#34d399", self)
 
         self.btn_test_status = QPushButton(self._t("status_disconnected"))
+        self.btn_test_status.setObjectName("statusBtn")
         self.btn_test_status.setFlat(True)
         self.btn_test_status.setToolTip("Click to test active connection delay")
         self.btn_test_status.clicked.connect(self.test_active_connection)
 
         self.lbl_speed = QLabel("↑ 0 B/s  ↓ 0 B/s")
-        self.lbl_speed.setStyleSheet("color: #94a3b8; font-weight: 600;")
+        self.lbl_speed.setObjectName("speedPill")
 
         self.lbl_rot_badge = QLabel("")
-        self.lbl_rot_badge.setStyleSheet("color: #34d399; font-weight: 600;")
+        self.lbl_rot_badge.setStyleSheet("color: #34d399; font-weight: 600; background: transparent;")
+        self.lbl_rot_badge.setVisible(False)
 
         self.btn_connect = QPushButton(get_icon("connect", "#042f2e", 16), f" {self._t('btn_connect')}")
         self.btn_connect.setObjectName("connectBtn")
@@ -574,6 +588,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.lbl_servers_count.setText(f"({len(servers):,})")
         rot = self.storage.settings.rotating
         self.lbl_rot_badge.setText("🔄 Rotating ON" if rot.enabled else "")
+        self.lbl_rot_badge.setVisible(bool(rot.enabled))
 
     def select_all_servers(self) -> None:
         self.server_table.selectAll()
@@ -642,8 +657,6 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.loading_banner.show_loading(f"Connecting to {srv.remarks}...")
 
         mode = self.storage.settings.connection_mode
-        http_p = self.storage.settings.http_port
-        socks_p = self.storage.settings.socks_port
 
         def _do_connect() -> ServerProfile:
             # Safely tear down any previous connection first
@@ -653,6 +666,8 @@ class MainWindow(QMainWindow, WorkerMixin):
                 except Exception:
                     pass
             self.core.start(srv)
+            http_p = self.core.active_http_port
+            socks_p = self.core.active_socks_port
             try:
                 if mode == ConnectionMode.SYSTEM_PROXY.value:
                     self.sys_proxy.enable("127.0.0.1", http_p, "127.0.0.1", socks_p)
@@ -677,13 +692,13 @@ class MainWindow(QMainWindow, WorkerMixin):
         if self.storage.settings.rotating.enabled:
             self.rotator.start()
         self._update_connection_ui()
-        self.refresh_server_list()
+        self.server_table.set_active_server(srv.id)
 
     def _on_connect_err(self, err: str) -> None:
         self._conn_state = ConnState.DISCONNECTED
         self.loading_banner.hide_loading()
         self._update_connection_ui()
-        self.refresh_server_list()
+        self.server_table.set_active_server("")
         QMessageBox.warning(self, "Connection Failed", err)
 
     def disconnect_core(self, *, sync: bool = False) -> None:
@@ -696,7 +711,7 @@ class MainWindow(QMainWindow, WorkerMixin):
             self._conn_state = ConnState.DISCONNECTED
             self.loading_banner.hide_loading()
             self._update_connection_ui()
-            self.refresh_server_list()
+            self.server_table.set_active_server("")
             return
 
         if self._conn_state == ConnState.DISCONNECTING:
@@ -716,7 +731,7 @@ class MainWindow(QMainWindow, WorkerMixin):
             self._conn_state = ConnState.DISCONNECTED
             self.loading_banner.hide_loading()
             self._update_connection_ui()
-            self.refresh_server_list()
+            self.server_table.set_active_server("")
             if self._pending_reconnect_id:
                 sid = self._pending_reconnect_id
                 self._pending_reconnect_id = ""
@@ -774,7 +789,7 @@ class MainWindow(QMainWindow, WorkerMixin):
             return
         self.btn_test_status.setText(self._t("status_testing"))
         self.conn_spinner.start()
-        port = self.storage.settings.http_port
+        port = self.core.active_http_port if self.core.is_running else self.storage.settings.http_port
         self.run_bg(
             test_http_delay,
             port,
@@ -1054,7 +1069,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         QMessageBox.information(self, "Exported", f"Exported {len(targets)} server URI(s) to clipboard.")
 
     def update_all_subs(self) -> None:
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        proxy_p = self.core.active_http_port if self.core.is_running else None
         self.loading_banner.show_loading("Updating all subscriptions...")
         self.run_bg(
             update_all_subscriptions,
@@ -1087,7 +1102,7 @@ class MainWindow(QMainWindow, WorkerMixin):
             self.refresh_server_list()
 
     def open_free_configs_dialog(self) -> None:
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        proxy_p = self.core.active_http_port if self.core.is_running else None
         dlg = FreeAndRotatingDialog(
             self.storage,
             rotate_now_cb=lambda: self.rotator.rotate_now("manual"),
@@ -1102,7 +1117,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         dlg.activateWindow()
 
     def open_warp_dialog(self, mode: str = "add") -> None:
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        proxy_p = self.core.active_http_port if self.core.is_running else None
         dlg = WarpDialog(self.storage.warp, mode=mode, http_proxy_port=proxy_p, parent=self)
         if dlg.exec():
             if mode == "internal" and dlg.result_warp:
@@ -1113,7 +1128,7 @@ class MainWindow(QMainWindow, WorkerMixin):
                 self.refresh_server_list()
 
     def open_masque_dialog(self) -> None:
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        proxy_p = self.core.active_http_port if self.core.is_running else None
         dlg = MasqueDialog(http_proxy_port=proxy_p, parent=self)
         if dlg.exec() and dlg.result_server:
             self.storage.add_server(dlg.result_server, select=True)
@@ -1131,8 +1146,9 @@ class MainWindow(QMainWindow, WorkerMixin):
             self.refresh_server_list()
 
     def open_telegram_proxy_dialog(self) -> None:
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
-        TelegramProxyDialog(socks_port=self.storage.settings.socks_port, http_proxy_port=proxy_p, parent=self).exec()
+        proxy_p = self.core.active_http_port if self.core.is_running else None
+        socks_p = self.core.active_socks_port if self.core.is_running else self.storage.settings.socks_port
+        TelegramProxyDialog(socks_port=socks_p, http_proxy_port=proxy_p, parent=self).exec()
 
     def open_donate_dialog(self) -> None:
         DonateConfigDialog(self.storage.get_selected_server(), self).exec()
@@ -1158,10 +1174,13 @@ class MainWindow(QMainWindow, WorkerMixin):
         CdnIpScannerDialog(apply_ip_cb=_apply_ip, parent=self).exec()
 
     def open_network_tools_dialog(self) -> None:
-        NetworkToolsDialog(socks_port=self.storage.settings.socks_port, http_port=self.storage.settings.http_port, parent=self).exec()
+        socks_p = self.core.active_socks_port if self.core.is_running else self.storage.settings.socks_port
+        http_p = self.core.active_http_port if self.core.is_running else self.storage.settings.http_port
+        NetworkToolsDialog(socks_port=socks_p, http_port=http_p, parent=self).exec()
 
     def open_speed_test_dialog(self) -> None:
-        SpeedTestDialog(self.storage.settings.http_port, self).exec()
+        http_p = self.core.active_http_port if self.core.is_running else self.storage.settings.http_port
+        SpeedTestDialog(http_p, self).exec()
 
     def open_psiphon_dialog(self) -> None:
         dlg = PsiphonSettingsDialog(self.storage.settings.psiphon, self)
@@ -1170,7 +1189,7 @@ class MainWindow(QMainWindow, WorkerMixin):
             self.storage.save_settings()
 
     def open_subscriptions_dialog(self) -> None:
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        proxy_p = self.core.active_http_port if self.core.is_running else None
         dlg = SubscriptionManagerDialog(self.storage, http_proxy_port=proxy_p, parent=self)
         dlg.exec()
         if dlg.changed:

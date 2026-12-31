@@ -601,10 +601,33 @@ def build_xray_config(
         raw = json.loads(profile.raw_json)
         if socks_port is not None or http_port is not None:
             for ib in raw.get("inbounds", []):
-                if ib.get("protocol") == "socks" and socks_port is not None:
-                    ib["port"] = socks_port
-                elif ib.get("protocol") == "http" and http_port is not None:
-                    ib["port"] = http_port
+                proto_ib = str(ib.get("protocol", "")).lower()
+                if proto_ib in ("socks", "mixed") and socks_port is not None:
+                    ib["port"] = int(socks_port)
+                elif proto_ib == "http" and http_port is not None:
+                    ib["port"] = int(http_port)
+        # Strip missing geoip:/geosite: rules if .dat assets are absent
+        has_geoip, has_geosite, _, _ = _geo_availability(assets_dir)
+        routing_obj = raw.get("routing")
+        if isinstance(routing_obj, dict) and isinstance(routing_obj.get("rules"), list) and (not has_geoip or not has_geosite):
+            cleaned_rules: list[dict[str, Any]] = []
+            for rule in routing_obj["rules"]:
+                if not isinstance(rule, dict):
+                    cleaned_rules.append(rule)
+                    continue
+                r_copy = copy.deepcopy(rule)
+                if not has_geoip and isinstance(r_copy.get("ip"), list):
+                    r_copy["ip"] = [x for x in r_copy["ip"] if not str(x).startswith("geoip:")]
+                    if not r_copy["ip"]:
+                        r_copy.pop("ip", None)
+                if not has_geosite and isinstance(r_copy.get("domain"), list):
+                    r_copy["domain"] = [x for x in r_copy["domain"] if not str(x).startswith("geosite:")]
+                    if not r_copy["domain"]:
+                        r_copy.pop("domain", None)
+                # Keep rule only if it still has at least one match selector
+                if any(k in r_copy for k in ("ip", "domain", "port", "protocol", "inboundTag", "network", "user")):
+                    cleaned_rules.append(r_copy)
+            routing_obj["rules"] = cleaned_rules
         return raw
 
     # Merge global FragmentSettings with optional per-profile override
@@ -645,15 +668,17 @@ def build_xray_config(
     ]
 
     if settings.local_dns_enabled:
-        inbounds.append(
-            {
-                "tag": "dns-in",
-                "listen": "127.0.0.1",
-                "port": int(settings.local_dns_port),
-                "protocol": "dokodemo-door",
-                "settings": {"address": settings.vpn_dns or "1.1.1.1", "port": 53, "network": "tcp,udp"},
-            }
-        )
+        dns_port = int(settings.local_dns_port)
+        if dns_port not in (int(eff_socks), int(eff_http), int(api_port or 0)):
+            inbounds.append(
+                {
+                    "tag": "dns-in",
+                    "listen": "127.0.0.1",
+                    "port": dns_port,
+                    "protocol": "dokodemo-door",
+                    "settings": {"address": settings.vpn_dns or "1.1.1.1", "port": 53, "network": "tcp,udp"},
+                }
+            )
 
     if use_stats and api_port:
         inbounds.append(

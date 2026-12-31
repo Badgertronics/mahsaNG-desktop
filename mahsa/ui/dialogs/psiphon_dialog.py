@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import PSIPHON_COUNTRIES, PSIPHON_PROTOCOLS
+from mahsa.i18n import tr_help
 from mahsa.models import PsiphonSettings
+from mahsa.ui.widgets.modern_controls import HelpBadge
 
 
 class PsiphonSettingsDialog(QDialog):
@@ -28,6 +30,11 @@ class PsiphonSettingsDialog(QDialog):
         self.result_settings = current
 
         root = QVBoxLayout(self)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("psiphon", lang), self))
+        root.addLayout(hdr)
         form = QFormLayout()
 
         self.sp_socks = QSpinBox()

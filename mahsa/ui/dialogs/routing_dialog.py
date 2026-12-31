@@ -151,6 +151,8 @@ class GeoAssetsDialog(QDialog, WorkerMixin):
         self.progress = QProgressBar()
         prog_row.addWidget(self.spinner)
         prog_row.addWidget(self.progress, 1)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        prog_row.addWidget(HelpBadge(tr_help("geo_assets", lang), self))
         root.addLayout(prog_row)
 
         self.lbl_status = QLabel("Manage geoip.dat, geosite.dat, geoip_c4u.dat, and geosite_c4u.dat.")

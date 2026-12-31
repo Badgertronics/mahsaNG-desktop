@@ -7,14 +7,17 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QVBoxLayout,
 )
 
 from mahsa.constants import ISP_PRESETS
+from mahsa.i18n import tr_help
 from mahsa.models import ServerProfile
 from mahsa.services.youtube_service import build_youtube_serverless_profile
+from mahsa.ui.widgets.modern_controls import HelpBadge
 
 
 class YouTubeConfigDialog(QDialog):
@@ -27,12 +30,16 @@ class YouTubeConfigDialog(QDialog):
         self.result_server: ServerProfile | None = None
 
         root = QVBoxLayout(self)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
         info = QLabel(
             "Connects to YouTube, Google, and X/Twitter without any remote VPN server using "
             "Mahsa Xray-core TLS Fragment + DoH (ServerLess)."
         )
         info.setWordWrap(True)
-        root.addWidget(info)
+        hdr.addWidget(info, 1)
+        hdr.addWidget(HelpBadge(tr_help("youtube", lang), self))
+        root.addLayout(hdr)
 
         form = QFormLayout()
         self.ed_remarks = QLineEdit("YouTube Direct (ServerLess)")

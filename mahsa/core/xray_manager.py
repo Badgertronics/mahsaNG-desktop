@@ -7,6 +7,8 @@ import json
 import os
 import platform
 import shutil
+import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -63,6 +65,90 @@ def format_speed(bps: float) -> str:
     return f"{bps / (1024 * 1024):.2f} MB/s"
 
 
+_KNOWN_CORE_NAMES = ("xray", "hysteria", "psiphon", "usque", "dnstt", "masterdns", "flowdriver", "gooserelay", "skirk")
+
+
+def _is_port_free(host: str, port: int) -> bool:
+    """Return True only if (host, port) can be exclusively bound and nothing is listening on it."""
+    if port <= 0 or port > 65535:
+        return False
+    probe_host = "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
+    # 1. Quick connect check: if something accepts TCP connections on probe_host:port, it's definitely in use
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as cs:
+            cs.settimeout(0.12)
+            if cs.connect_ex((probe_host, port)) == 0:
+                return False
+    except OSError:
+        pass
+    # 2. Exclusive bind check (without SO_REUSEADDR on Windows!)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            s.bind((host, port))
+            return True
+    except OSError:
+        return False
+
+
+def _pick_available_port(host: str, preferred: int, exclude: set[int] | None = None) -> int:
+    """Return `preferred` if free, otherwise pick the nearest free port (or OS ephemeral port)."""
+    excluded = exclude or set()
+    if preferred not in excluded and _is_port_free(host, preferred):
+        return preferred
+    for delta in range(2, 62, 2):
+        cand = preferred + delta
+        if cand <= 65535 and cand not in excluded and _is_port_free(host, cand):
+            return cand
+    # Fallback: OS-assigned ephemeral free port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _cleanup_stale_pid(pid_file: Path) -> None:
+    """Safely terminate an orphaned MahsaNG core process recorded in pid_file (only if name matches)."""
+    if not pid_file.is_file():
+        return
+    try:
+        raw = pid_file.read_text(encoding="utf-8").strip()
+        pid = int(raw)
+    except Exception:
+        pid_file.unlink(missing_ok=True)
+        return
+    if pid <= 0 or pid == os.getpid():
+        pid_file.unlink(missing_ok=True)
+        return
+    try:
+        if sys.platform == "win32":
+            out = subprocess.check_output(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            ).lower()
+            if any(name in out for name in _KNOWN_CORE_NAMES):
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+        else:
+            comm_path = Path(f"/proc/{pid}/comm")
+            if comm_path.is_file():
+                comm = comm_path.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                if any(name in comm for name in _KNOWN_CORE_NAMES):
+                    os.kill(pid, signal.SIGTERM)
+    except Exception:
+        pass
+    finally:
+        pid_file.unlink(missing_ok=True)
+
+
 class CoreManager:
     """Manages Mahsa Xray-core and sidecar protocol binaries, logs, and live traffic stats."""
 
@@ -78,6 +164,10 @@ class CoreManager:
         self._stats_listeners: list[Callable[[TrafficStats], None]] = []
         self.current_profile: ServerProfile | None = None
         self.stats = TrafficStats()
+        self.active_socks_port: int = int(self.storage.settings.socks_port)
+        self.active_http_port: int = int(self.storage.settings.http_port)
+        self.active_api_port: int = int(DEFAULT_API_PORT)
+        self._pid_file: Path = self.storage.runtime_dir / "active_core.pid"
 
     def add_log_listener(self, cb: Callable[[str], None]) -> None:
         self._log_listeners.append(cb)
@@ -222,10 +312,18 @@ class CoreManager:
         with self._lock:
             return self._proc is not None and self._proc.poll() is None
 
-    def _build_sidecar_command(self, profile: ServerProfile) -> tuple[list[str], Path | None]:
+    def _build_sidecar_command(
+        self,
+        profile: ServerProfile,
+        *,
+        socks_port: int | None = None,
+        http_port: int | None = None,
+    ) -> tuple[list[str], Path | None]:
         """Prepare CLI command and optional config file for non-Xray sidecar protocols."""
         proto = profile.protocol_enum
         s = self.storage.settings
+        eff_socks = int(socks_port if socks_port is not None else s.socks_port)
+        eff_http = int(http_port if http_port is not None else s.http_port)
         custom_map = s.custom_sidecar_paths or {}
         ext = ".exe" if sys.platform == "win32" else ""
 
@@ -257,8 +355,8 @@ class CoreManager:
                 "server": f"{profile.address}:{profile.port}",
                 "auth": profile.password,
                 "tls": {"sni": profile.sni or profile.address, "insecure": profile.allow_insecure},
-                "socks5": {"listen": f"127.0.0.1:{s.socks_port}"},
-                "http": {"listen": f"127.0.0.1:{s.http_port}"},
+                "socks5": {"listen": f"127.0.0.1:{eff_socks}"},
+                "http": {"listen": f"127.0.0.1:{eff_http}"},
             }
             if profile.extra.get("obfs"):
                 cfg["obfs"] = {
@@ -289,7 +387,7 @@ class CoreManager:
             pubkey = profile.public_key or str(profile.extra.get("dns_pubkey", ""))
             flag = "-doh" if dns_proto == "doh" else ("-dot" if dns_proto == "dot" else "-udp")
             target = dns_ip if dns_proto == "doh" else f"{dns_ip}:{dns_port}"
-            return [str(bin_path), flag, target, "-pubkey", pubkey, domain, f"127.0.0.1:{s.socks_port}"], None
+            return [str(bin_path), flag, target, "-pubkey", pubkey, domain, f"127.0.0.1:{eff_socks}"], None
 
         # Generic sidecar JSON config invocation (MASQUE, MasterDNS, FlowDriver, GooseRelay, Skirk)
         cfg_file = self.storage.runtime_dir / f"{proto.value}_config.json"
@@ -297,8 +395,8 @@ class CoreManager:
             json.dumps(
                 {
                     "profile": profile.to_dict(),
-                    "socks_port": s.socks_port,
-                    "http_port": s.http_port,
+                    "socks_port": eff_socks,
+                    "http_port": eff_http,
                 },
                 indent=2,
             ),
@@ -308,8 +406,30 @@ class CoreManager:
 
     def start(self, profile: ServerProfile) -> None:
         self.stop()
+        _cleanup_stale_pid(self._pid_file)
         env = os.environ.copy()
         env["XRAY_LOCATION_ASSET"] = str(self.storage.assets_dir)
+
+        s = self.storage.settings
+        listen_addr = "0.0.0.0" if s.proxy_sharing else "127.0.0.1"
+        used_ports: set[int] = set()
+        eff_socks = _pick_available_port(listen_addr, int(s.socks_port), used_ports)
+        used_ports.add(eff_socks)
+        eff_http = _pick_available_port(listen_addr, int(s.http_port), used_ports)
+        used_ports.add(eff_http)
+        eff_api = _pick_available_port("127.0.0.1", int(DEFAULT_API_PORT), used_ports)
+        used_ports.add(eff_api)
+
+        if eff_socks != int(s.socks_port):
+            self.emit_log(f"Port {s.socks_port} is already in use by another process; using free SOCKS5 port {eff_socks}.")
+        if eff_http != int(s.http_port):
+            self.emit_log(f"Port {s.http_port} is already in use by another process; using free HTTP port {eff_http}.")
+        if eff_api != int(DEFAULT_API_PORT):
+            self.emit_log(f"API port {DEFAULT_API_PORT} is already in use; using free API port {eff_api}.")
+
+        self.active_socks_port = eff_socks
+        self.active_http_port = eff_http
+        self.active_api_port = eff_api
 
         if profile.protocol_enum.is_xray_native:
             xray = self.get_xray_binary()
@@ -323,13 +443,16 @@ class CoreManager:
                 self.storage.routing,
                 self.storage.warp,
                 all_servers=self.storage.servers,
+                socks_port=eff_socks,
+                http_port=eff_http,
+                api_port=eff_api,
                 assets_dir=self.storage.assets_dir,
             )
             cfg_path = self.storage.runtime_dir / "active_xray_config.json"
             cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
             cmd = [str(xray), "run", "-c", str(cfg_path)]
         else:
-            cmd, _ = self._build_sidecar_command(profile)
+            cmd, _ = self._build_sidecar_command(profile, socks_port=eff_socks, http_port=eff_http)
 
         creation = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self.emit_log(f"Starting {profile.protocol_enum.label}: {profile.remarks} ({profile.endpoint_display()})")
@@ -343,6 +466,10 @@ class CoreManager:
             env=env,
             creationflags=creation,
         )
+        try:
+            self._pid_file.write_text(str(proc.pid), encoding="utf-8")
+        except Exception:
+            pass
         with self._lock:
             self._proc = proc
             self.current_profile = profile
@@ -396,6 +523,7 @@ class CoreManager:
                 except Exception:
                     pass
             self.emit_log("Core process stopped.")
+        self._pid_file.unlink(missing_ok=True)
         self.stats = TrafficStats()
         for cb in list(self._stats_listeners):
             try:
@@ -424,7 +552,7 @@ class CoreManager:
                 break
             try:
                 out = subprocess.check_output(
-                    [str(xray), "api", "statsquery", f"--server=127.0.0.1:{DEFAULT_API_PORT}", "-reset"],
+                    [str(xray), "api", "statsquery", f"--server=127.0.0.1:{self.active_api_port}", "-reset"],
                     stderr=subprocess.DEVNULL,
                     text=True,
                     timeout=2,

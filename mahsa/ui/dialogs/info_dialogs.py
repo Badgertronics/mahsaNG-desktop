@@ -30,8 +30,10 @@ from mahsa.constants import ISP_PRESETS, get_bundled_assets_dir
 from mahsa.core.assets_manager import AssetsManager
 from mahsa.core.xray_manager import CoreManager
 from mahsa.crash_logger import clear_crash_log, get_crash_log_path, read_crash_log
+from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
 from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -44,6 +46,10 @@ class LogcatDialog(QDialog):
         self.resize(740, 500)
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("logcat", core.storage.settings.language), self))
+        root.addLayout(hdr)
         tabs = QTabWidget()
         root.addWidget(tabs, 1)
 
@@ -127,6 +133,10 @@ class UpdateCoreAndGfwDialog(QDialog, WorkerMixin):
         self.resize(560, 400)
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("update_core", storage.settings.language), self))
+        root.addLayout(hdr)
         form = QFormLayout()
         self.lbl_app = QLabel(f"v{__version__} ({__repo__})")
         self.lbl_xray = QLabel("Checking installed core...")
@@ -198,7 +208,7 @@ class UpdateCoreAndGfwDialog(QDialog, WorkerMixin):
         self.spinner.start()
         self.progress.setValue(2)
         self.lbl_status.setText("Starting download from GFW-knocker/Xray-core...")
-        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        proxy_p = self.core.active_http_port if self.core.is_running else None
         self.run_bg(
             self.core.download_mahsa_xray,
             http_proxy_port=proxy_p,
@@ -254,6 +264,11 @@ class AboutAndHelpDialog(QDialog, WorkerMixin):
         self.resize(580, 480)
 
         root = QVBoxLayout(self)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("about", lang), self))
+        root.addLayout(hdr)
         logo_path = get_bundled_assets_dir() / "mahsa_logo.jpg"
         if logo_path.exists():
             lbl_logo = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)

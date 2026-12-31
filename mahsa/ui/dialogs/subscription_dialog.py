@@ -22,9 +22,11 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import ProtocolType
+from mahsa.i18n import tr_help
 from mahsa.models import SubscriptionItem
 from mahsa.services.subscriptions import update_subscription
 from mahsa.storage import StorageManager
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.workers import WorkerMixin
 
 
@@ -81,6 +83,10 @@ class SubscriptionManagerDialog(QDialog, WorkerMixin):
         self.resize(680, 440)
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("subscriptions", storage.settings.language), self))
+        root.addLayout(hdr)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Remarks", "URL", "Enabled", "Last Updated"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -175,7 +181,11 @@ class ConfigFilterDialog(QDialog):
         self.only_tested_ok: bool = only_ok
 
         root = QVBoxLayout(self)
-        root.addWidget(QLabel("Show Protocols (leave all unchecked for All):"))
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("Show Protocols (leave all unchecked for All):"), 1)
+        hdr.addWidget(HelpBadge(tr_help("config_filter", lang), self))
+        root.addLayout(hdr)
         self.checks: dict[str, QCheckBox] = {}
         for proto in ProtocolType:
             cb = QCheckBox(proto.label)
