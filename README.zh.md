@@ -12,6 +12,13 @@
 
 > **基于 PySide6 (Qt6) 与 [Mahsa Xray-core](https://github.com/GFW-knocker/Xray-core) 完整重写的 [GFW-knocker/MahsaNG](https://github.com/GFW-knocker/MahsaNG) Windows & Linux 桌面客户端。**
 
+<p align="center">
+  <img src="assets/screenshots/main-en.jpg" alt="MahsaNG Desktop 主界面" width="880">
+</p>
+<p align="center">
+  <img src="assets/screenshots/main-fa.jpg" alt="MahsaNG Desktop 界面预览" width="880">
+</p>
+
 ---
 
 ## 📥 下载

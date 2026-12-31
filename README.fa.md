@@ -14,6 +14,13 @@
 
 > **بازنویسی کامل و بومی اپلیکیشن [GFW-knocker/MahsaNG](https://github.com/GFW-knocker/MahsaNG) برای سیستم‌عامل‌های ویندوز و لینوکس با استفاده از PySide6 (Qt6) و هسته رسمی [Mahsa Xray-core](https://github.com/GFW-knocker/Xray-core).**
 
+<p align="center">
+  <img src="assets/screenshots/main-fa.jpg" alt="نمای اصلی مهسا‌ان‌جی دسکتاپ" width="880">
+</p>
+<p align="center">
+  <img src="assets/screenshots/main-en.jpg" alt="MahsaNG Desktop Main Window" width="880">
+</p>
+
 ---
 
 ## 📥 دانلود نسخه‌های آماده

@@ -12,6 +12,13 @@
 
 > **A full-featured Windows & Linux desktop rewrite of [GFW-knocker/MahsaNG](https://github.com/GFW-knocker/MahsaNG) powered by PySide6 (Qt6) and [Mahsa Xray-core](https://github.com/GFW-knocker/Xray-core).**
 
+<p align="center">
+  <img src="assets/screenshots/main-en.jpg" alt="MahsaNG Desktop Main Window" width="880">
+</p>
+<p align="center">
+  <img src="assets/screenshots/main-fa.jpg" alt="MahsaNG Desktop Main Window (Persian)" width="880">
+</p>
+
 ---
 
 ## 📥 Downloads
