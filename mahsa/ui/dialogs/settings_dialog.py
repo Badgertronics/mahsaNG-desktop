@@ -1,0 +1,186 @@
+"""Full Application Settings Dialog (matching pref_settings.xml + Desktop options)."""
+
+from __future__ import annotations
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mahsa.constants import ConnectionMode, ISP_PRESETS, LOG_LEVELS
+from mahsa.storage import StorageManager
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, storage: StorageManager, parent=None) -> None:
+        super().__init__(parent)
+        self.storage = storage
+        self.setWindowTitle("Settings")
+        self.resize(540, 480)
+        s = storage.settings
+
+        root = QVBoxLayout(self)
+        tabs = QTabWidget()
+        root.addWidget(tabs, 1)
+
+        # ---- General & UI ----
+        w_gen = QWidget()
+        fg = QFormLayout(w_gen)
+        self.cb_lang = QComboBox()
+        self.cb_lang.addItem("English (LTR)", "en")
+        self.cb_lang.addItem("فارسی (Persian RTL)", "fa")
+        self.cb_lang.setCurrentIndex(1 if s.language == "fa" else 0)
+
+        self.cb_theme = QComboBox()
+        self.cb_theme.addItem("Dark", "dark")
+        self.cb_theme.addItem("Light", "light")
+        self.cb_theme.setCurrentIndex(1 if s.theme == "light" else 0)
+
+        self.cb_mode = QComboBox()
+        self.cb_mode.addItem("System Proxy", ConnectionMode.SYSTEM_PROXY.value)
+        self.cb_mode.addItem("TUN / VPN Mode", ConnectionMode.TUN_VPN.value)
+        self.cb_mode.addItem("Proxy Only", ConnectionMode.PROXY_ONLY.value)
+        midx = self.cb_mode.findData(s.connection_mode)
+        if midx >= 0:
+            self.cb_mode.setCurrentIndex(midx)
+
+        self.cb_isp = QComboBox()
+        for code, data in ISP_PRESETS.items():
+            self.cb_isp.addItem(str(data["name"]), code)
+        iidx = self.cb_isp.findData(s.isp)
+        if iidx >= 0:
+            self.cb_isp.setCurrentIndex(iidx)
+
+        self.chk_confirm_rm = QCheckBox("Confirm before deleting configs")
+        self.chk_confirm_rm.setChecked(s.confirm_remove)
+        self.chk_tray = QCheckBox("Minimize to System Tray on close")
+        self.chk_tray.setChecked(s.minimize_to_tray)
+        self.chk_autoconn = QCheckBox("Auto-connect on launch")
+        self.chk_autoconn.setChecked(s.auto_connect_on_start)
+
+        fg.addRow("Language:", self.cb_lang)
+        fg.addRow("Theme:", self.cb_theme)
+        fg.addRow("Connection Mode:", self.cb_mode)
+        fg.addRow("ISP Profile:", self.cb_isp)
+        fg.addRow("", self.chk_confirm_rm)
+        fg.addRow("", self.chk_tray)
+        fg.addRow("", self.chk_autoconn)
+        tabs.addTab(w_gen, "General & UI")
+
+        # ---- Proxy & Core ----
+        w_core = QWidget()
+        fc = QFormLayout(w_core)
+        self.sp_socks = QSpinBox()
+        self.sp_socks.setRange(1024, 65535)
+        self.sp_socks.setValue(int(s.socks_port))
+        self.sp_http = QSpinBox()
+        self.sp_http.setRange(1024, 65535)
+        self.sp_http.setValue(int(s.http_port))
+        self.chk_lan = QCheckBox("Allow LAN / Proxy Sharing (listen 0.0.0.0)")
+        self.chk_lan.setChecked(s.proxy_sharing)
+        self.chk_sniff = QCheckBox("Enable Traffic Sniffing (http, tls, quic)")
+        self.chk_sniff.setChecked(s.sniffing_enabled)
+        self.chk_speed = QCheckBox("Enable Real-Time Speed & Stats")
+        self.chk_speed.setChecked(s.speed_enabled)
+        self.chk_insecure = QCheckBox("Allow Insecure TLS by default (MahsaNG default)")
+        self.chk_insecure.setChecked(s.allow_insecure)
+        self.chk_ipv6 = QCheckBox("Prefer IPv6")
+        self.chk_ipv6.setChecked(s.prefer_ipv6)
+        self.cb_log = QComboBox()
+        self.cb_log.addItems(LOG_LEVELS)
+        self.cb_log.setCurrentText(s.log_level)
+
+        xray_row = QHBoxLayout()
+        self.ed_xray = QLineEdit(s.custom_xray_path)
+        self.ed_xray.setPlaceholderText("Auto-detect Mahsa Xray-core binary")
+        btn_xb = QPushButton("Browse")
+        btn_xb.clicked.connect(self._browse_xray)
+        xray_row.addWidget(self.ed_xray, 1)
+        xray_row.addWidget(btn_xb)
+
+        fc.addRow("SOCKS5 Port:", self.sp_socks)
+        fc.addRow("HTTP Port:", self.sp_http)
+        fc.addRow("", self.chk_lan)
+        fc.addRow("", self.chk_sniff)
+        fc.addRow("", self.chk_speed)
+        fc.addRow("", self.chk_insecure)
+        fc.addRow("", self.chk_ipv6)
+        fc.addRow("Core Log Level:", self.cb_log)
+        fc.addRow("Custom Xray Path:", xray_row)
+        tabs.addTab(w_core, "Proxy & Core")
+
+        # ---- DNS & DoH ----
+        w_dns = QWidget()
+        fd = QFormLayout(w_dns)
+        self.chk_local_dns = QCheckBox("Enable Local DNS Inbound")
+        self.chk_local_dns.setChecked(s.local_dns_enabled)
+        self.chk_fake_dns = QCheckBox("Enable FakeDNS")
+        self.chk_fake_dns.setChecked(s.fake_dns_enabled)
+        self.sp_dns_port = QSpinBox()
+        self.sp_dns_port.setRange(1024, 65535)
+        self.sp_dns_port.setValue(int(s.local_dns_port))
+        self.ed_remote_dns = QLineEdit(s.remote_dns)
+        self.ed_domestic_dns = QLineEdit(s.domestic_dns)
+        self.ed_vpn_dns = QLineEdit(s.vpn_dns)
+        self.ed_remote_cfg = QLineEdit(s.remote_config_url)
+        self.ed_remote_cfg.setPlaceholderText("Optional custom Mahsa-compatible remote config URL")
+
+        fd.addRow("", self.chk_local_dns)
+        fd.addRow("", self.chk_fake_dns)
+        fd.addRow("Local DNS Port:", self.sp_dns_port)
+        fd.addRow("Remote DNS / DoH:", self.ed_remote_dns)
+        fd.addRow("Domestic DNS:", self.ed_domestic_dns)
+        fd.addRow("VPN DNS:", self.ed_vpn_dns)
+        fd.addRow("Custom Remote Endpoint:", self.ed_remote_cfg)
+        tabs.addTab(w_dns, "DNS & DoH")
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(self._on_save)
+        btns.rejected.connect(self.reject)
+        root.addWidget(btns)
+
+    def _browse_xray(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select Xray-core Binary")
+        if path:
+            self.ed_xray.setText(path)
+
+    def _on_save(self) -> None:
+        s = self.storage.settings
+        s.language = str(self.cb_lang.currentData())
+        s.theme = str(self.cb_theme.currentData())
+        s.connection_mode = str(self.cb_mode.currentData())
+        s.isp = str(self.cb_isp.currentData())
+        s.confirm_remove = self.chk_confirm_rm.isChecked()
+        s.minimize_to_tray = self.chk_tray.isChecked()
+        s.auto_connect_on_start = self.chk_autoconn.isChecked()
+
+        s.socks_port = self.sp_socks.value()
+        s.http_port = self.sp_http.value()
+        s.proxy_sharing = self.chk_lan.isChecked()
+        s.sniffing_enabled = self.chk_sniff.isChecked()
+        s.speed_enabled = self.chk_speed.isChecked()
+        s.allow_insecure = self.chk_insecure.isChecked()
+        s.prefer_ipv6 = self.chk_ipv6.isChecked()
+        s.log_level = self.cb_log.currentText()
+        s.custom_xray_path = self.ed_xray.text().strip()
+
+        s.local_dns_enabled = self.chk_local_dns.isChecked()
+        s.fake_dns_enabled = self.chk_fake_dns.isChecked()
+        s.local_dns_port = self.sp_dns_port.value()
+        s.remote_dns = self.ed_remote_dns.text().strip()
+        s.domestic_dns = self.ed_domestic_dns.text().strip()
+        s.vpn_dns = self.ed_vpn_dns.text().strip()
+        s.remote_config_url = self.ed_remote_cfg.text().strip()
+        self.storage.save_settings()
+        self.accept()

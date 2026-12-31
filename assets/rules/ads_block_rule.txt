@@ -1,0 +1,2 @@
+ext:geosite_c4u.dat:category-ads-all
+geosite:category-ads-all
