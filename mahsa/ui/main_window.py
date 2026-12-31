@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 from mahsa import __app_name__, __version__
 from mahsa.constants import ConnectionMode, ProtocolType, get_bundled_assets_dir
 from mahsa.core.assets_manager import AssetsManager
-from mahsa.core.system_net import SystemProxyManager, TunManager
+from mahsa.core.system_net import SystemProxyManager, TunManager, restart_with_privileges
 from mahsa.core.xray_manager import CoreManager, TrafficStats, format_speed
 from mahsa.i18n import is_rtl, tr, tr_help
 from mahsa.models import FragmentSettings, ServerProfile, new_id
@@ -44,7 +44,7 @@ from mahsa.services.free_configs import RotatingConfigEngine
 from mahsa.services.qr_utils import decode_qr_from_image
 from mahsa.services.speedtest import batch_real_ping, batch_tcping, test_http_delay
 from mahsa.services.subscriptions import update_all_subscriptions
-from mahsa.services.updater import UpdateInfo, check_app_update
+from mahsa.services.updater import UpdateInfo, check_app_update, find_cached_update_asset
 from mahsa.storage import StorageManager
 from mahsa.ui.dialogs.app_update_dialog import AppUpdateDialog
 from mahsa.ui.dialogs.backup_dialog import BackupRestoreDialog
@@ -156,10 +156,18 @@ class MainWindow(QMainWindow, WorkerMixin):
     def _h(self, key: str) -> str:
         return tr_help(key, self.storage.settings.language)
 
-    def _make_help_badge(self, help_key: str) -> HelpBadge:
-        badge = HelpBadge(self._h(help_key), self)
+    def _make_help_badge(self, help_key: str, *, size: int = 18) -> HelpBadge:
+        badge = HelpBadge(self._h(help_key), self, size=size)
         self._help_badges.append((help_key, badge))
         return badge
+
+    def _add_sidebar_row(self, widget: QWidget, help_key: str) -> None:
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 2, 0)
+        row.setSpacing(4)
+        row.addWidget(widget, 1)
+        row.addWidget(self._make_help_badge(help_key, size=16))
+        self.nav_layout.addLayout(row)
 
     def _add_sidebar_section(self, title_key: str, help_key: str) -> None:
         row = QHBoxLayout()
@@ -212,17 +220,17 @@ class MainWindow(QMainWindow, WorkerMixin):
         scroll.setWidget(nav_container)
         side_outer.addWidget(scroll, 1)
 
-        # Protection Section (Modern ToggleSwitches)
+        # Protection Section (Modern ToggleSwitches + per-option '?' badges)
         self._add_sidebar_section("section_protection", "protection")
         self.chk_ads_block = ToggleSwitch(self._t("nav_ads_block"))
         self.chk_ads_block.setChecked(self.storage.routing.ads_block_enabled)
         self.chk_ads_block.toggled.connect(self._on_ads_toggled)
-        self.nav_layout.addWidget(self.chk_ads_block)
+        self._add_sidebar_row(self.chk_ads_block, "opt_ads_block")
 
         self.chk_malicious_block = ToggleSwitch(self._t("nav_malicious_block"))
         self.chk_malicious_block.setChecked(self.storage.routing.malicious_block_enabled)
         self.chk_malicious_block.toggled.connect(self._on_malicious_toggled)
-        self.nav_layout.addWidget(self.chk_malicious_block)
+        self._add_sidebar_row(self.chk_malicious_block, "opt_malicious_block")
 
         self._nav_buttons: list[tuple[str, str, QPushButton]] = []
         grouped_nav = [
@@ -230,56 +238,56 @@ class MainWindow(QMainWindow, WorkerMixin):
                 "section_configs",
                 "configs",
                 [
-                    ("nav_free_configs", "free", self.open_free_configs_dialog),
-                    ("nav_warp_generate", "warp", lambda: self.open_warp_dialog("add")),
-                    ("nav_warp_setup", "warp", lambda: self.open_warp_dialog("internal")),
-                    ("nav_masque", "masque", self.open_masque_dialog),
-                    ("nav_youtube", "youtube", self.open_youtube_dialog),
-                    ("nav_telegram_proxy", "telegram", self.open_telegram_proxy_dialog),
-                    ("nav_donate", "donate", self.open_donate_dialog),
+                    ("nav_free_configs", "free", "opt_free_configs", self.open_free_configs_dialog),
+                    ("nav_warp_generate", "warp", "opt_warp_generate", lambda: self.open_warp_dialog("add")),
+                    ("nav_warp_setup", "warp", "opt_warp_setup", lambda: self.open_warp_dialog("internal")),
+                    ("nav_masque", "masque", "opt_masque", self.open_masque_dialog),
+                    ("nav_youtube", "youtube", "opt_youtube", self.open_youtube_dialog),
+                    ("nav_telegram_proxy", "telegram", "opt_telegram_proxy", self.open_telegram_proxy_dialog),
+                    ("nav_donate", "donate", "opt_donate", self.open_donate_dialog),
                 ],
             ),
             (
                 "section_bypass",
                 "bypass",
                 [
-                    ("nav_tunnel", "chain", lambda: self.open_server_editor(protocol=ProtocolType.CHAIN)),
-                    ("nav_psiphon", "psiphon", self.open_psiphon_dialog),
-                    ("nav_subscriptions", "sub", self.open_subscriptions_dialog),
-                    ("nav_routing", "route", self.open_routing_dialog),
-                    ("nav_geo_assets", "geo", self.open_geo_assets_dialog),
+                    ("nav_tunnel", "chain", "opt_tunnel", lambda: self.open_server_editor(protocol=ProtocolType.CHAIN)),
+                    ("nav_psiphon", "psiphon", "opt_psiphon", self.open_psiphon_dialog),
+                    ("nav_subscriptions", "sub", "opt_subscriptions", self.open_subscriptions_dialog),
+                    ("nav_routing", "route", "opt_routing", self.open_routing_dialog),
+                    ("nav_geo_assets", "geo", "opt_geo_assets", self.open_geo_assets_dialog),
                 ],
             ),
             (
                 "section_scanners",
                 "scanners",
                 [
-                    ("nav_dns_scanner", "dns", self.open_dns_scanner_dialog),
-                    ("nav_ip_scanner", "radar", self.open_ip_scanner_dialog),
-                    ("nav_network_tools", "network", self.open_network_tools_dialog),
+                    ("nav_dns_scanner", "dns", "opt_dns_scanner", self.open_dns_scanner_dialog),
+                    ("nav_ip_scanner", "radar", "opt_ip_scanner", self.open_ip_scanner_dialog),
+                    ("nav_network_tools", "network", "opt_network_tools", self.open_network_tools_dialog),
                 ],
             ),
             (
                 "section_system",
                 "system",
                 [
-                    ("nav_update", "update", self.open_update_dialog),
-                    ("nav_app_update", "download", self.open_app_update_dialog),
-                    ("nav_backup", "backup", self.open_backup_dialog),
-                    ("nav_settings", "settings", self.open_settings_dialog),
-                    ("nav_logcat", "log", self.open_logcat_dialog),
-                    ("nav_about", "info", self.open_about_dialog),
+                    ("nav_update", "update", "opt_update", self.open_update_dialog),
+                    ("nav_app_update", "download", "opt_app_update", self.open_app_update_dialog),
+                    ("nav_backup", "backup", "opt_backup", self.open_backup_dialog),
+                    ("nav_settings", "settings", "opt_settings", self.open_settings_dialog),
+                    ("nav_logcat", "log", "opt_logcat", self.open_logcat_dialog),
+                    ("nav_about", "info", "opt_about", self.open_about_dialog),
                 ],
             ),
         ]
         for sec_key, help_key, items in grouped_nav:
             self._add_sidebar_section(sec_key, help_key)
-            for key, ico_name, handler in items:
+            for key, ico_name, opt_help_key, handler in items:
                 btn = QPushButton(get_icon(ico_name, self._icon_color(), 16), f" {self._t(key)}")
                 btn.setObjectName("navBtn")
-                btn.setToolTip(self._t(key))
+                btn.setToolTip(self._h(opt_help_key))
                 btn.clicked.connect(handler)
-                self.nav_layout.addWidget(btn)
+                self._add_sidebar_row(btn, opt_help_key)
                 self._nav_buttons.append((key, ico_name, btn))
         self.nav_layout.addStretch(1)
 
@@ -547,6 +555,15 @@ class MainWindow(QMainWindow, WorkerMixin):
             btn.setText(f" {self._t(key)}")
             btn.setToolTip(self._t(key))
         self.ed_search.setPlaceholderText(self._t("search_placeholder"))
+        self.btn_add.setToolTip(self._h("opt_btn_add"))
+        self.ed_search.setToolTip(self._h("opt_search"))
+        self.btn_ping_quick.setToolTip(self._h("opt_tcping"))
+        self.btn_realping_quick.setToolTip(self._h("opt_realping"))
+        self.btn_sort_quick.setToolTip(self._h("opt_sort"))
+        self.btn_filter.setToolTip(self._h("opt_filter"))
+        self.btn_fragment.setToolTip(self._h("opt_fragment"))
+        self.btn_tools.setToolTip(self._h("opt_tools"))
+        self.cb_mode.setToolTip(self._h("mode"))
         self._update_connection_ui()
 
     # ---- Helpers ----
@@ -694,11 +711,37 @@ class MainWindow(QMainWindow, WorkerMixin):
         self._update_connection_ui()
         self.server_table.set_active_server(srv.id)
 
+    @staticmethod
+    def _is_privilege_error(err: str) -> bool:
+        low = (err or "").lower()
+        return any(k in low for k in ("requires administrator", "root/sudo", "privilegerequirederror"))
+
     def _on_connect_err(self, err: str) -> None:
         self._conn_state = ConnState.DISCONNECTED
         self.loading_banner.hide_loading()
         self._update_connection_ui()
         self.server_table.set_active_server("")
+        if self._is_privilege_error(err):
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Connection Failed")
+            box.setText(err)
+            btn_elevate = box.addButton(self._t("btn_restart_admin"), QMessageBox.ButtonRole.AcceptRole)
+            btn_proxy = box.addButton(self._t("btn_switch_sys_proxy"), QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == btn_elevate:
+                ok, msg = restart_with_privileges()
+                if ok:
+                    self.quit_app()
+                    QTimer.singleShot(150, lambda: os._exit(0))
+                else:
+                    QMessageBox.warning(self, self._t("btn_restart_admin"), msg)
+            elif clicked == btn_proxy:
+                self.set_connection_mode(ConnectionMode.SYSTEM_PROXY.value)
+                self.connect_selected()
+            return
         QMessageBox.warning(self, "Connection Failed", err)
 
     def disconnect_core(self, *, sync: bool = False) -> None:
@@ -1226,8 +1269,12 @@ class MainWindow(QMainWindow, WorkerMixin):
         def _on_checked(info: UpdateInfo | None) -> None:
             if info and info.has_update:
                 self._latest_update_info = info
-                msg = self._t("update_banner_msg").format(version=info.latest_version)
-                self.update_banner.show_update(msg, self._t("btn_update_now"))
+                if find_cached_update_asset(info) is not None:
+                    msg = self._t("update_banner_cached_msg").format(version=info.latest_version)
+                    self.update_banner.show_update(msg, self._t("btn_install_now"))
+                else:
+                    msg = self._t("update_banner_msg").format(version=info.latest_version)
+                    self.update_banner.show_update(msg, self._t("btn_update_now"))
 
         self.run_bg(check_app_update, on_ok=_on_checked, on_err=lambda _e: None)
 

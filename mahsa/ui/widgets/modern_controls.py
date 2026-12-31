@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
 
 class ToggleSwitch(QCheckBox):
@@ -61,19 +61,34 @@ class ToggleSwitch(QCheckBox):
 class HelpBadge(QLabel):
     """Crisp circular '?' badge displaying a rich hover tooltip explaining any section/control."""
 
-    def __init__(self, tooltip_text: str = "", parent=None) -> None:
+    def __init__(self, tooltip_text: str = "", parent=None, size: int = 18) -> None:
         super().__init__("?", parent)
         self.setObjectName("helpBadge")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setFixedSize(18, 18)
+        self.setFixedSize(size, size)
+        if size != 18:
+            radius = size // 2
+            self.setStyleSheet(f"border-radius: {radius}px; font-size: 10px;")
         self.setCursor(Qt.CursorShape.WhatsThisCursor)
         self.set_help_text(tooltip_text)
 
     def set_help_text(self, text: str) -> None:
         if text:
-            self.setToolTip(f"<div style='max-width:280px; line-height:1.45;'>{text}</div>")
+            self.setToolTip(f"<div style='max-width:290px; line-height:1.45;'>{text}</div>")
         else:
             self.setToolTip("")
+
+
+def with_help(widget: QWidget, help_text: str, parent=None, size: int = 16) -> QWidget:
+    """Wrap any form widget horizontally with a compact '?' HelpBadge on its right."""
+    container = QWidget(parent)
+    container.setStyleSheet("background: transparent;")
+    layout = QHBoxLayout(container)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+    layout.addWidget(widget, 1)
+    layout.addWidget(HelpBadge(help_text, parent=container, size=size))
+    return container
 
 
 class UpdateBanner(QFrame):

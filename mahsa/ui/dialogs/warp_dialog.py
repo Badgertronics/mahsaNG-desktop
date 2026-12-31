@@ -29,7 +29,7 @@ from mahsa.services.warp_service import (
     warp_to_server_profile,
 )
 from mahsa.ui.icons import get_icon
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -101,10 +101,10 @@ class WarpDialog(QDialog, WorkerMixin):
         form.addRow("Reserved (b0,b1,b2):", self.ed_reserved)
         form.addRow("MTU:", self.sp_mtu)
         form.addRow("KeepAlive:", self.sp_ka)
-        form.addRow("wnoise:", self.ed_wnoise)
-        form.addRow("wnoisecount:", self.ed_wnoisecount)
-        form.addRow("wnoisedelay:", self.ed_wnoisedelay)
-        form.addRow("wpayloadsize:", self.ed_wpayloadsize)
+        form.addRow("wnoise:", with_help(self.ed_wnoise, tr_help("opt_warp_noise", lang), self))
+        form.addRow("wnoisecount:", with_help(self.ed_wnoisecount, tr_help("opt_warp_noise", lang), self))
+        form.addRow("wnoisedelay:", with_help(self.ed_wnoisedelay, tr_help("opt_warp_noise", lang), self))
+        form.addRow("wpayloadsize:", with_help(self.ed_wpayloadsize, tr_help("opt_warp_noise", lang), self))
         root.addLayout(form)
 
         bottom = QHBoxLayout()

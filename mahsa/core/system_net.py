@@ -179,6 +179,49 @@ class SystemProxyManager:
         self._snapshot = None
 
 
+class PrivilegeRequiredError(PermissionError):
+    """Raised when an operation (e.g. TUN/VPN mode) requires Administrator/root privileges."""
+
+
+def restart_with_privileges() -> tuple[bool, str]:
+    """Relaunch the current MahsaNG Desktop instance with Administrator (Windows) or root/pkexec (Linux)."""
+    exe = sys.executable
+    is_frozen = bool(getattr(sys, "frozen", False))
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            args = sys.argv[1:] if is_frozen else sys.argv
+            params = subprocess.list2cmdline(args)
+            cwd = str(Path(exe).resolve().parent) if is_frozen else os.getcwd()
+            ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, cwd, 1)
+            if int(ret) > 32:
+                return True, "Elevated instance launched."
+            return False, "Administrator elevation was cancelled or denied."
+        except Exception as exc:
+            return False, f"Failed to request Administrator privileges: {exc}"
+
+    if sys.platform.startswith("linux"):
+        pkexec = shutil.which("pkexec")
+        if pkexec:
+            env_pairs = [
+                f"{k}={os.environ[k]}"
+                for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+                if os.environ.get(k)
+            ]
+            args = sys.argv[1:] if is_frozen else sys.argv
+            cmd = [pkexec, "env", *env_pairs, exe, *args]
+            try:
+                subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True, "Elevated instance launched via pkexec."
+            except Exception as exc:
+                return False, f"Failed to launch via pkexec: {exc}"
+        return False, "pkexec not found. Please launch from terminal using: sudo -E mahsang-desktop"
+
+    return False, "Automatic elevation is only supported on Windows and Linux."
+
+
 class TunManager:
     """Manages full-device TUN / VPN mode via tun2socks (Wintun on Windows, tun0 on Linux)."""
 
@@ -227,7 +270,7 @@ class TunManager:
 
     def start(self, socks_port: int, server_ip: str = "") -> None:
         if not self.is_admin():
-            raise PermissionError(
+            raise PrivilegeRequiredError(
                 "TUN / VPN Mode requires Administrator (Windows) or root/sudo (Linux) privileges. "
                 "Restart elevated or switch to System Proxy mode."
             )

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from mahsa.constants import FragmentMode, ISP_PRESETS, XUDP_QUIC_MODES
 from mahsa.i18n import tr_help
 from mahsa.models import FragmentSettings
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
 
 class FragmentSettingsDialog(QDialog):
@@ -65,12 +65,12 @@ class FragmentSettingsDialog(QDialog):
         self.ed_max_split = QLineEdit(current.max_split)
         self.ed_max_split.setPlaceholderText("Optional batch/maxSplit")
 
-        ff.addRow("ISP Preset:", self.cb_isp_preset)
-        ff.addRow("Fragment Mode:", self.cb_mode)
-        ff.addRow("Packets:", self.ed_packets)
-        ff.addRow("Length (bytes):", self.ed_length)
-        ff.addRow("Interval (ms):", self.ed_interval)
-        ff.addRow("Max Split / Batch:", self.ed_max_split)
+        ff.addRow("ISP Preset:", with_help(self.cb_isp_preset, tr_help("opt_frag_isp", lang), self))
+        ff.addRow("Fragment Mode:", with_help(self.cb_mode, tr_help("opt_frag_mode", lang), self))
+        ff.addRow("Packets:", with_help(self.ed_packets, tr_help("opt_frag_packets", lang), self))
+        ff.addRow("Length (bytes):", with_help(self.ed_length, tr_help("opt_frag_length", lang), self))
+        ff.addRow("Interval (ms):", with_help(self.ed_interval, tr_help("opt_frag_interval", lang), self))
+        ff.addRow("Max Split / Batch:", with_help(self.ed_max_split, tr_help("opt_frag_maxsplit", lang), self))
         root.addWidget(grp_frag)
 
         # ---- Fake Host ----
@@ -80,8 +80,8 @@ class FragmentSettingsDialog(QDialog):
         self.chk_fake_host.setChecked(current.fake_host_enabled)
         self.ed_fake_host = QLineEdit(current.fake_host)
         self.ed_fake_host.setPlaceholderText("cloudflare.com or {rand}.example.com")
-        fh.addRow("", self.chk_fake_host)
-        fh.addRow("Fake Host:", self.ed_fake_host)
+        fh.addRow("", with_help(self.chk_fake_host, tr_help("opt_frag_fakehost", lang), self))
+        fh.addRow("Fake Host:", with_help(self.ed_fake_host, tr_help("opt_frag_fakehost", lang), self))
         root.addWidget(grp_fake)
 
         # ---- Mux ----
@@ -98,10 +98,10 @@ class FragmentSettingsDialog(QDialog):
         self.cb_xudp_quic = QComboBox()
         self.cb_xudp_quic.addItems(XUDP_QUIC_MODES)
         self.cb_xudp_quic.setCurrentText(current.xudp_proxy_udp443 or "reject")
-        fm.addRow("", self.chk_mux)
-        fm.addRow("Concurrency:", self.sp_mux_conc)
-        fm.addRow("XUDP Concurrency:", self.sp_xudp_conc)
-        fm.addRow("XUDP Proxy UDP/443:", self.cb_xudp_quic)
+        fm.addRow("", with_help(self.chk_mux, tr_help("opt_frag_mux", lang), self))
+        fm.addRow("Concurrency:", with_help(self.sp_mux_conc, tr_help("opt_frag_mux", lang), self))
+        fm.addRow("XUDP Concurrency:", with_help(self.sp_xudp_conc, tr_help("opt_frag_mux", lang), self))
+        fm.addRow("XUDP Proxy UDP/443:", with_help(self.cb_xudp_quic, tr_help("opt_frag_mux", lang), self))
         root.addWidget(grp_mux)
 
         # ---- WARP Chaining ----
@@ -113,8 +113,8 @@ class FragmentSettingsDialog(QDialog):
         self.chk_warp_after.setChecked(current.warp_after)
         self.chk_warp_before.toggled.connect(lambda c: self.chk_warp_after.setChecked(False) if c else None)
         self.chk_warp_after.toggled.connect(lambda c: self.chk_warp_before.setChecked(False) if c else None)
-        fw.addWidget(self.chk_warp_before)
-        fw.addWidget(self.chk_warp_after)
+        fw.addWidget(with_help(self.chk_warp_before, tr_help("opt_frag_warp_before", lang), self))
+        fw.addWidget(with_help(self.chk_warp_after, tr_help("opt_frag_warp_after", lang), self))
         root.addWidget(grp_warp)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)

@@ -26,7 +26,7 @@ from mahsa.i18n import tr_help
 from mahsa.models import SubscriptionItem
 from mahsa.services.subscriptions import update_subscription
 from mahsa.storage import StorageManager
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 from mahsa.ui.workers import WorkerMixin
 
 
@@ -51,10 +51,11 @@ class SubEditDialog(QDialog):
         self.chk_enabled = QCheckBox("Enabled")
         self.chk_enabled.setChecked(self.sub.enabled)
 
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         form.addRow("Remarks:", self.ed_remarks)
-        form.addRow("Subscription URL:", self.ed_url)
-        form.addRow("Filter Regex:", self.ed_filter)
-        form.addRow("Auto-Update:", self.sp_auto)
+        form.addRow("Subscription URL:", with_help(self.ed_url, tr_help("subscriptions", lang), self))
+        form.addRow("Filter Regex:", with_help(self.ed_filter, tr_help("subscriptions", lang), self))
+        form.addRow("Auto-Update:", with_help(self.sp_auto, tr_help("subscriptions", lang), self))
         form.addRow("", self.chk_enabled)
         root.addLayout(form)
 

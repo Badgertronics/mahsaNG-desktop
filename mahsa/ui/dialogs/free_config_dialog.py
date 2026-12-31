@@ -31,7 +31,7 @@ from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.free_configs import ensure_free_subscription, fetch_free_configs
 from mahsa.storage import StorageManager
 from mahsa.ui.icons import get_icon
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -77,9 +77,10 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
         self.sp_max.setSpecialValueText("Unlimited (All)")
         self.sp_max.setValue(0)
 
-        form.addRow("ISP Preset:", self.cb_isp)
-        form.addRow("Max Configs:", self.sp_max)
-        form.addRow("", self.chk_apply_frag)
+        lang = storage.settings.language
+        form.addRow("ISP Preset:", with_help(self.cb_isp, tr_help("opt_set_isp", lang), self))
+        form.addRow("Max Configs:", with_help(self.sp_max, tr_help("opt_free_max", lang), self))
+        form.addRow("", with_help(self.chk_apply_frag, tr_help("opt_free_autofrag", lang), self))
         fl.addLayout(form)
 
         fl.addWidget(QLabel("Built-in Live GitHub Free Config Sources (check/uncheck):"))
@@ -147,12 +148,12 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
         self.sp_max_fail.setRange(1, 10)
         self.sp_max_fail.setValue(rot.max_failures)
 
-        rform.addRow("", self.chk_rot_en)
-        rform.addRow("Server Pool:", self.cb_pool)
-        rform.addRow("Scheduled Rotation:", self.sp_interval)
-        rform.addRow("", self.chk_failover)
-        rform.addRow("Health Check Interval:", self.sp_check_sec)
-        rform.addRow("Failures Before Switch:", self.sp_max_fail)
+        rform.addRow("", with_help(self.chk_rot_en, tr_help("opt_rot_enable", lang), self))
+        rform.addRow("Server Pool:", with_help(self.cb_pool, tr_help("opt_rot_pool", lang), self))
+        rform.addRow("Scheduled Rotation:", with_help(self.sp_interval, tr_help("opt_rot_interval", lang), self))
+        rform.addRow("", with_help(self.chk_failover, tr_help("opt_rot_failover", lang), self))
+        rform.addRow("Health Check Interval:", with_help(self.sp_check_sec, tr_help("opt_rot_failover", lang), self))
+        rform.addRow("Failures Before Switch:", with_help(self.sp_max_fail, tr_help("opt_rot_failover", lang), self))
         rl.addLayout(rform)
 
         rbtns = QHBoxLayout()

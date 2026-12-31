@@ -17,7 +17,7 @@ from mahsa.constants import ISP_PRESETS
 from mahsa.i18n import tr_help
 from mahsa.models import ServerProfile
 from mahsa.services.youtube_service import build_youtube_serverless_profile
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
 
 class YouTubeConfigDialog(QDialog):
@@ -62,13 +62,13 @@ class YouTubeConfigDialog(QDialog):
         self.ed_interval = QLineEdit()
 
         form.addRow("Config Name:", self.ed_remarks)
-        form.addRow("Engine Mode:", self.cb_mode)
-        form.addRow("ISP Preset:", self.cb_isp)
-        form.addRow("Clean Cloudflare IP:", self.ed_clean_ip)
-        form.addRow("DoH Server URL:", self.ed_doh)
-        form.addRow("Fragment Packets:", self.ed_packets)
-        form.addRow("Fragment Length:", self.ed_length)
-        form.addRow("Fragment Interval (ms):", self.ed_interval)
+        form.addRow("Engine Mode:", with_help(self.cb_mode, tr_help("opt_yt_mode", lang), self))
+        form.addRow("ISP Preset:", with_help(self.cb_isp, tr_help("opt_set_isp", lang), self))
+        form.addRow("Clean Cloudflare IP:", with_help(self.ed_clean_ip, tr_help("opt_yt_cleanip", lang), self))
+        form.addRow("DoH Server URL:", with_help(self.ed_doh, tr_help("opt_yt_doh", lang), self))
+        form.addRow("Fragment Packets:", with_help(self.ed_packets, tr_help("opt_frag_packets", lang), self))
+        form.addRow("Fragment Length:", with_help(self.ed_length, tr_help("opt_frag_length", lang), self))
+        form.addRow("Fragment Interval (ms):", with_help(self.ed_interval, tr_help("opt_frag_interval", lang), self))
         root.addLayout(form)
 
         self._load_isp()

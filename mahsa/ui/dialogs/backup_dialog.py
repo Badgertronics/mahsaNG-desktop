@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from mahsa.backup import BackupError, export_backup, restore_backup
 from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
 
 class BackupRestoreDialog(QDialog):
@@ -46,8 +46,9 @@ class BackupRestoreDialog(QDialog):
         self.ed_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.ed_password.setPlaceholderText("Optional encryption password")
         self.chk_merge = QCheckBox("Merge on restore (keep existing servers instead of replacing)")
-        form.addRow("Password:", self.ed_password)
-        form.addRow("", self.chk_merge)
+        lang = storage.settings.language
+        form.addRow("Password:", with_help(self.ed_password, tr_help("opt_bak_pass", lang), self))
+        form.addRow("", with_help(self.chk_merge, tr_help("opt_bak_merge", lang), self))
         root.addLayout(form)
 
         row = QHBoxLayout()

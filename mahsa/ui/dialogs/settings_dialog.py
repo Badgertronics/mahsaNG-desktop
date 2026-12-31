@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from mahsa.constants import ConnectionMode, ISP_PRESETS, LOG_LEVELS
 from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
 
 class SettingsDialog(QDialog):
@@ -79,14 +79,15 @@ class SettingsDialog(QDialog):
         self.chk_auto_update = QCheckBox("Automatically check for GitHub app updates on startup")
         self.chk_auto_update.setChecked(s.auto_check_updates)
 
-        fg.addRow("Language:", self.cb_lang)
-        fg.addRow("Theme:", self.cb_theme)
-        fg.addRow("Connection Mode:", self.cb_mode)
-        fg.addRow("ISP Profile:", self.cb_isp)
-        fg.addRow("", self.chk_confirm_rm)
-        fg.addRow("", self.chk_tray)
-        fg.addRow("", self.chk_autoconn)
-        fg.addRow("", self.chk_auto_update)
+        lang = s.language
+        fg.addRow("Language:", with_help(self.cb_lang, tr_help("opt_set_lang", lang), self))
+        fg.addRow("Theme:", with_help(self.cb_theme, tr_help("opt_set_theme", lang), self))
+        fg.addRow("Connection Mode:", with_help(self.cb_mode, tr_help("opt_set_mode", lang), self))
+        fg.addRow("ISP Profile:", with_help(self.cb_isp, tr_help("opt_set_isp", lang), self))
+        fg.addRow("", with_help(self.chk_confirm_rm, tr_help("opt_set_confirm", lang), self))
+        fg.addRow("", with_help(self.chk_tray, tr_help("opt_set_tray", lang), self))
+        fg.addRow("", with_help(self.chk_autoconn, tr_help("opt_set_autoconn", lang), self))
+        fg.addRow("", with_help(self.chk_auto_update, tr_help("opt_set_autoupdate", lang), self))
         tabs.addTab(w_gen, "General & UI")
 
         # ---- Proxy & Core ----
@@ -119,15 +120,16 @@ class SettingsDialog(QDialog):
         btn_xb.clicked.connect(self._browse_xray)
         xray_row.addWidget(self.ed_xray, 1)
         xray_row.addWidget(btn_xb)
+        xray_row.addWidget(HelpBadge(tr_help("opt_set_xray", lang), self, size=16))
 
-        fc.addRow("SOCKS5 Port:", self.sp_socks)
-        fc.addRow("HTTP Port:", self.sp_http)
-        fc.addRow("", self.chk_lan)
-        fc.addRow("", self.chk_sniff)
-        fc.addRow("", self.chk_speed)
-        fc.addRow("", self.chk_insecure)
-        fc.addRow("", self.chk_ipv6)
-        fc.addRow("Core Log Level:", self.cb_log)
+        fc.addRow("SOCKS5 Port:", with_help(self.sp_socks, tr_help("opt_set_socks", lang), self))
+        fc.addRow("HTTP Port:", with_help(self.sp_http, tr_help("opt_set_http", lang), self))
+        fc.addRow("", with_help(self.chk_lan, tr_help("opt_set_lan", lang), self))
+        fc.addRow("", with_help(self.chk_sniff, tr_help("opt_set_sniff", lang), self))
+        fc.addRow("", with_help(self.chk_speed, tr_help("opt_set_speed", lang), self))
+        fc.addRow("", with_help(self.chk_insecure, tr_help("opt_set_insecure", lang), self))
+        fc.addRow("", with_help(self.chk_ipv6, tr_help("opt_set_ipv6", lang), self))
+        fc.addRow("Core Log Level:", with_help(self.cb_log, tr_help("opt_set_loglevel", lang), self))
         fc.addRow("Custom Xray Path:", xray_row)
         tabs.addTab(w_core, "Proxy & Core")
 
@@ -147,13 +149,13 @@ class SettingsDialog(QDialog):
         self.ed_remote_cfg = QLineEdit(s.remote_config_url)
         self.ed_remote_cfg.setPlaceholderText("Optional custom Mahsa-compatible remote config URL")
 
-        fd.addRow("", self.chk_local_dns)
-        fd.addRow("", self.chk_fake_dns)
-        fd.addRow("Local DNS Port:", self.sp_dns_port)
-        fd.addRow("Remote DNS / DoH:", self.ed_remote_dns)
-        fd.addRow("Domestic DNS:", self.ed_domestic_dns)
-        fd.addRow("VPN DNS:", self.ed_vpn_dns)
-        fd.addRow("Custom Remote Endpoint:", self.ed_remote_cfg)
+        fd.addRow("", with_help(self.chk_local_dns, tr_help("opt_set_localdns", lang), self))
+        fd.addRow("", with_help(self.chk_fake_dns, tr_help("opt_set_fakedns", lang), self))
+        fd.addRow("Local DNS Port:", with_help(self.sp_dns_port, tr_help("opt_set_dnsport", lang), self))
+        fd.addRow("Remote DNS / DoH:", with_help(self.ed_remote_dns, tr_help("opt_set_remotedns", lang), self))
+        fd.addRow("Domestic DNS:", with_help(self.ed_domestic_dns, tr_help("opt_set_domdns", lang), self))
+        fd.addRow("VPN DNS:", with_help(self.ed_vpn_dns, tr_help("opt_set_vpndns", lang), self))
+        fd.addRow("Custom Remote Endpoint:", with_help(self.ed_remote_cfg, tr_help("opt_set_remotecfg", lang), self))
         tabs.addTab(w_dns, "DNS & DoH")
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)

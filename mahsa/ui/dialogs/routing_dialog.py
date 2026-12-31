@@ -27,7 +27,7 @@ from mahsa.constants import DomainStrategy, RoutingMode
 from mahsa.core.assets_manager import AssetsManager
 from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -67,10 +67,11 @@ class RoutingAndPerAppDialog(QDialog):
         self.chk_mal = QCheckBox("Block Malicious Links & Poisoned IPs (10.10.34.34-36)")
         self.chk_mal.setChecked(storage.routing.malicious_block_enabled)
 
-        top.addRow("Routing Mode:", self.cb_mode)
-        top.addRow("Domain Strategy:", self.cb_strategy)
-        top.addRow("", self.chk_ads)
-        top.addRow("", self.chk_mal)
+        lang = storage.settings.language
+        top.addRow("Routing Mode:", with_help(self.cb_mode, tr_help("opt_route_mode", lang), self))
+        top.addRow("Domain Strategy:", with_help(self.cb_strategy, tr_help("opt_route_strategy", lang), self))
+        top.addRow("", with_help(self.chk_ads, tr_help("opt_ads_block", lang), self))
+        top.addRow("", with_help(self.chk_mal, tr_help("opt_malicious_block", lang), self))
         root.addLayout(top)
 
         tabs = QTabWidget()
@@ -90,8 +91,8 @@ class RoutingAndPerAppDialog(QDialog):
         self.chk_per_app.setChecked(storage.routing.per_app_enabled)
         self.chk_bypass_mode = QCheckBox("Bypass listed executables (unchecked = proxy ONLY listed)")
         self.chk_bypass_mode.setChecked(storage.routing.bypass_apps_mode)
-        pl.addWidget(self.chk_per_app)
-        pl.addWidget(self.chk_bypass_mode)
+        pl.addWidget(with_help(self.chk_per_app, tr_help("opt_route_perapp", lang), self))
+        pl.addWidget(with_help(self.chk_bypass_mode, tr_help("opt_route_perapp", lang), self))
         pl.addWidget(QLabel("Process / Executable names (one per line, e.g. chrome.exe, firefox, telegram):"))
         self.ed_apps = QPlainTextEdit("\n".join(storage.routing.per_app_list))
         pl.addWidget(self.ed_apps, 1)

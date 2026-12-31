@@ -1,12 +1,13 @@
-"""Application Update Dialog — checks GitHub Releases, displays changelog, and installs updates."""
+"""Application Update Dialog — checks GitHub Releases, detects already-downloaded updates, and installs cleanly."""
 
 from __future__ import annotations
 
+import os
 import platform
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -26,9 +27,11 @@ from mahsa.services.updater import (
     UpdateInfo,
     check_app_update,
     download_update_asset,
+    find_cached_update_asset,
     is_frozen_app,
     launch_windows_self_update,
     open_downloaded_folder,
+    verify_downloaded_asset,
 )
 from mahsa.ui.icons import get_icon
 from mahsa.ui.widgets.modern_controls import HelpBadge
@@ -130,16 +133,29 @@ class AppUpdateDialog(QDialog, WorkerMixin):
     def _apply_info(self, info: UpdateInfo) -> None:
         if info.has_update:
             self.lbl_title.setText(f"Update Available: v{info.current_version}  →  v{info.latest_version}")
-            size_mb = f" ({info.asset_size / (1024 * 1024):.1f} MB)" if info.asset_size else ""
-            if info.asset_url:
+            cached = find_cached_update_asset(info)
+            if cached is not None:
+                self._downloaded_path = cached
+                self.lbl_status.setText(
+                    f"Already downloaded & verified ({cached.name}) — ready to install immediately!"
+                )
+                self.btn_download.setText(" Install Downloaded Update")
+                self.btn_download.setEnabled(True)
+            elif info.asset_url:
+                self._downloaded_path = None
+                size_mb = f" ({info.asset_size / (1024 * 1024):.1f} MB)" if info.asset_size else ""
                 self.lbl_status.setText(f"Ready to download: {info.asset_name}{size_mb}")
+                self.btn_download.setText(" Download & Update")
                 self.btn_download.setEnabled(True)
             else:
+                self._downloaded_path = None
                 self.lbl_status.setText("New version is available on GitHub Releases (open browser to download).")
                 self.btn_download.setEnabled(False)
         else:
+            self._downloaded_path = None
             self.lbl_title.setText(f"You are up to date (v{info.current_version})")
             self.lbl_status.setText(f"Latest release on GitHub: {info.tag_name}")
+            self.btn_download.setText(" Download & Update")
             self.btn_download.setEnabled(False)
 
         self.changelog_view.setMarkdown(info.changelog or f"### {info.release_name}\n\nNo release notes provided.")
@@ -149,7 +165,13 @@ class AppUpdateDialog(QDialog, WorkerMixin):
         webbrowser.open(url)
 
     def _start_download(self) -> None:
-        if not self._info or not self._info.asset_url:
+        if not self._info:
+            return
+        # If already downloaded & intact, skip straight to install!
+        if self._downloaded_path and verify_downloaded_asset(self._downloaded_path, expected_size=self._info.asset_size):
+            self._install_downloaded(self._downloaded_path)
+            return
+        if not self._info.asset_url:
             return
         self.spinner.start()
         self.progress.setVisible(True)
@@ -184,17 +206,28 @@ class AppUpdateDialog(QDialog, WorkerMixin):
         self.progress.setValue(100)
         self._downloaded_path = path
         self.btn_recheck.setEnabled(True)
+        self.btn_download.setText(" Install Downloaded Update")
+        self.btn_download.setEnabled(True)
+        self._install_downloaded(path)
 
+    def _install_downloaded(self, path: Path) -> None:
         if platform.system().lower().startswith("win") and is_frozen_app() and path.suffix.lower() == ".zip":
             ans = QMessageBox.question(
                 self,
                 "Install Update",
-                f"Downloaded {path.name}.\n\nClose MahsaNG Desktop, apply the update, and relaunch automatically?",
+                f"Ready to install {path.name}.\n\nClose MahsaNG Desktop, apply the update, and relaunch automatically?",
             )
             if ans == QMessageBox.StandardButton.Yes:
                 ok, msg = launch_windows_self_update(path)
                 if ok:
-                    QApplication.quit()
+                    self.accept()
+                    parent = self.parent()
+                    if parent is not None and hasattr(parent, "quit_app"):
+                        parent.quit_app()
+                    else:
+                        QApplication.quit()
+                    QApplication.processEvents()
+                    QTimer.singleShot(150, lambda: os._exit(0))
                     return
                 QMessageBox.warning(self, "Update", msg)
             else:

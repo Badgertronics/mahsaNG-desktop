@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from mahsa.constants import PSIPHON_COUNTRIES, PSIPHON_PROTOCOLS
 from mahsa.i18n import tr_help
 from mahsa.models import PsiphonSettings
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
 
 class PsiphonSettingsDialog(QDialog):
@@ -78,16 +78,16 @@ class PsiphonSettingsDialog(QDialog):
         bin_row.addWidget(self.ed_bin, 1)
         bin_row.addWidget(btn_browse)
 
-        form.addRow("Psiphon SOCKS Port:", self.sp_socks)
-        form.addRow("Psiphon HTTP Port:", self.sp_http)
-        form.addRow("Egress Region:", self.cb_country)
-        form.addRow("Tunnel Protocol:", self.cb_proto)
-        form.addRow("Aggressive Mode:", self.cb_aggr)
-        form.addRow("", self.chk_tls)
-        form.addRow("", self.chk_quic)
-        form.addRow("CDN IPs:", self.ed_cdn_ips)
-        form.addRow("CDN SNI:", self.ed_cdn_sni)
-        form.addRow("", self.chk_skip_cert)
+        form.addRow("Psiphon SOCKS Port:", with_help(self.sp_socks, tr_help("opt_set_socks", lang), self))
+        form.addRow("Psiphon HTTP Port:", with_help(self.sp_http, tr_help("opt_set_http", lang), self))
+        form.addRow("Egress Region:", with_help(self.cb_country, tr_help("opt_psi_region", lang), self))
+        form.addRow("Tunnel Protocol:", with_help(self.cb_proto, tr_help("opt_psi_proto", lang), self))
+        form.addRow("Aggressive Mode:", with_help(self.cb_aggr, tr_help("opt_psi_proto", lang), self))
+        form.addRow("", with_help(self.chk_tls, tr_help("opt_psi_cdn", lang), self))
+        form.addRow("", with_help(self.chk_quic, tr_help("opt_psi_cdn", lang), self))
+        form.addRow("CDN IPs:", with_help(self.ed_cdn_ips, tr_help("opt_psi_cdn", lang), self))
+        form.addRow("CDN SNI:", with_help(self.ed_cdn_sni, tr_help("opt_psi_cdn", lang), self))
+        form.addRow("", with_help(self.chk_skip_cert, tr_help("opt_set_insecure", lang), self))
         form.addRow("", self.chk_builtin)
         form.addRow("Binary Path:", bin_row)
         root.addLayout(form)

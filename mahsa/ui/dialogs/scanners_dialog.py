@@ -44,7 +44,7 @@ from mahsa.services.telegram_proxy import (
     local_socks_tg_link,
     ping_telegram_proxies,
 )
-from mahsa.ui.widgets.modern_controls import HelpBadge
+from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 from mahsa.ui.widgets.qr_dialog import QRShareDialog
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
@@ -75,12 +75,13 @@ class CdnIpScannerDialog(QDialog, WorkerMixin):
         self.chk_tls = QCheckBox("Verify TLS/SNI Handshake")
         self.chk_tls.setChecked(True)
 
-        form.addRow("CIDR / IP List:", self.ed_cidrs)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        form.addRow("CIDR / IP List:", with_help(self.ed_cidrs, tr_help("opt_scan_cidr", lang), self))
         form.addRow("Port:", self.sp_port)
         form.addRow("SNI Host:", self.ed_sni)
         form.addRow("Sample Count:", self.sp_sample)
         form.addRow("Max Latency (ms):", self.sp_max_ms)
-        form.addRow("", self.chk_tls)
+        form.addRow("", with_help(self.chk_tls, tr_help("opt_scan_tls", lang), self))
         root.addLayout(form)
 
         ctrl = QHBoxLayout()
@@ -499,7 +500,8 @@ class SpeedTestDialog(QDialog, WorkerMixin):
         self.chk_dl.setChecked(True)
         self.chk_ul = QCheckBox("Test Upload Speed")
         self.chk_ul.setChecked(True)
-        form.addRow("Payload Size:", self.sp_size)
+        lang_st = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        form.addRow("Payload Size:", with_help(self.sp_size, tr_help("speed_test", lang_st), self))
         form.addRow("", self.chk_dl)
         form.addRow("", self.chk_ul)
         root.addLayout(form)
