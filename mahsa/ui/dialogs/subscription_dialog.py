@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import ProtocolType
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.models import SubscriptionItem
 from mahsa.services.subscriptions import update_subscription
 from mahsa.storage import StorageManager
@@ -33,8 +33,9 @@ from mahsa.ui.workers import WorkerMixin
 class SubEditDialog(QDialog):
     def __init__(self, sub: SubscriptionItem | None = None, parent=None) -> None:
         super().__init__(parent)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         self.sub = sub or SubscriptionItem()
-        self.setWindowTitle("Add / Edit Subscription")
+        self.setWindowTitle(tr("dlg_sub_edit_title", lang))
         self.resize(460, 260)
 
         root = QVBoxLayout(self)
@@ -60,6 +61,7 @@ class SubEditDialog(QDialog):
         root.addLayout(form)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(btns, lang)
         btns.accepted.connect(self._on_save)
         btns.rejected.connect(self.reject)
         root.addWidget(btns)
@@ -80,7 +82,8 @@ class SubscriptionManagerDialog(QDialog, WorkerMixin):
         self.http_proxy_port = http_proxy_port
         self.changed = False
 
-        self.setWindowTitle("Subscription Groups")
+        lang = storage.settings.language
+        self.setWindowTitle(tr("dlg_subs_title", lang))
         self.resize(680, 440)
 
         root = QVBoxLayout(self)
@@ -176,13 +179,13 @@ class SubscriptionManagerDialog(QDialog, WorkerMixin):
 class ConfigFilterDialog(QDialog):
     def __init__(self, active_protocols: set[str], only_ok: bool, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Filter Configs")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_filter_title", lang))
         self.resize(360, 460)
         self.selected_protocols: set[str] = set(active_protocols)
         self.only_tested_ok: bool = only_ok
 
         root = QVBoxLayout(self)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr = QHBoxLayout()
         hdr.addWidget(QLabel("Show Protocols (leave all unchecked for All):"), 1)
         hdr.addWidget(HelpBadge(tr_help("config_filter", lang), self))
@@ -199,6 +202,7 @@ class ConfigFilterDialog(QDialog):
         root.addWidget(self.chk_only_ok)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Reset | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(btns, lang)
         btns.accepted.connect(self._on_ok)
         btns.rejected.connect(self.reject)
         btns.button(QDialogButtonBox.StandardButton.Reset).clicked.connect(self._reset)

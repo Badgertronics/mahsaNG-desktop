@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import DEFAULT_FREE_CONFIG_SOURCES, ISP_PRESETS
-from mahsa.i18n import tr_help
+from mahsa.i18n import tr, tr_help
 from mahsa.models import RotatingConfigSettings, ServerProfile
 from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.free_configs import ensure_free_subscription, fetch_free_configs
@@ -46,13 +46,14 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
         self.http_proxy_port = http_proxy_port
         self.imported_count = 0
 
-        self.setWindowTitle("Free Configs & Rotating Configs")
+        lang = storage.settings.language
+        self.setWindowTitle(tr("dlg_free_title", lang))
         self.resize(620, 580)
 
         root = QVBoxLayout(self)
         hdr = QHBoxLayout()
         hdr.addStretch(1)
-        hdr.addWidget(HelpBadge(tr_help("free_configs", storage.settings.language), self))
+        hdr.addWidget(HelpBadge(tr_help("free_configs", lang), self))
         root.addLayout(hdr)
         tabs = QTabWidget()
         root.addWidget(tabs, 1)
@@ -111,11 +112,11 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
         self.lbl_free_status = QLabel("Ready — fetched configs appear in the main server list immediately.")
         fl.addWidget(self.lbl_free_status)
 
-        self.btn_fetch = QPushButton(get_icon("free", "#ffffff"), " Fetch & Import Free Configs")
+        self.btn_fetch = QPushButton(get_icon("free", "#ffffff"), f" {tr('btn_fetch_free', lang)}")
         self.btn_fetch.setObjectName("primaryBtn")
         self.btn_fetch.clicked.connect(self._fetch_free)
         fl.addWidget(self.btn_fetch)
-        tabs.addTab(t_free, get_icon("free", "#34d399"), "Free Configs")
+        tabs.addTab(t_free, get_icon("free", "#34d399"), tr("tab_free_configs", lang))
 
         # ---- Tab 2: Rotating Configs ----
         t_rot = QWidget()
@@ -157,7 +158,7 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
         rl.addLayout(rform)
 
         rbtns = QHBoxLayout()
-        btn_save_rot = QPushButton(get_icon("refresh", "#ffffff"), " Save Rotation Settings")
+        btn_save_rot = QPushButton(get_icon("refresh", "#ffffff"), f" {tr('btn_save_rot', lang)}")
         btn_save_rot.setObjectName("primaryBtn")
         btn_save_rot.clicked.connect(self._save_rotation)
         btn_rot_now = QPushButton(get_icon("refresh", "#34d399"), " Rotate Server Now")
@@ -262,13 +263,13 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
 class DonateConfigDialog(QDialog):
     def __init__(self, selected: ServerProfile | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Donate Config — Share Bandwidth")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_donate_title", lang))
         self.resize(500, 380)
 
         root = QVBoxLayout(self)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr = QHBoxLayout()
-        lbl = QLabel("Validate and prepare a V2Ray/Xray config to share or donate:")
+        lbl = QLabel(tr("lbl_donate_desc", lang))
         lbl.setWordWrap(True)
         hdr.addWidget(lbl, 1)
         hdr.addWidget(HelpBadge(tr_help("donate", lang), self))
@@ -288,7 +289,7 @@ class DonateConfigDialog(QDialog):
         btn_val.clicked.connect(self._validate)
         btn_copy = QPushButton(get_icon("copy", "#34d399"), " Copy Link")
         btn_copy.clicked.connect(self._copy)
-        btn_close = QPushButton("Close")
+        btn_close = QPushButton(tr("btn_close", lang))
         btn_close.clicked.connect(self.accept)
         btns.addWidget(btn_val)
         btns.addWidget(btn_copy)

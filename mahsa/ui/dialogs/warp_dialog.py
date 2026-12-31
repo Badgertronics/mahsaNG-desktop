@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from mahsa.i18n import tr_help
+from mahsa.i18n import tr, tr_help
 from mahsa.models import ServerProfile, WarpProfile
 from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.warp_service import (
@@ -44,23 +44,23 @@ class WarpDialog(QDialog, WorkerMixin):
         self.result_warp: WarpProfile | None = None
         self.result_server: ServerProfile | None = None
 
-        self.setWindowTitle("Internal WARP Setup" if mode == "internal" else "Add WARP Config Generator")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_warp_internal_title", lang) if mode == "internal" else tr("dlg_warp_add_title", lang))
         self.resize(520, 600)
 
         root = QVBoxLayout(self)
         top_btns = QHBoxLayout()
         self.spinner = SpinnerWidget(18, "#34d399", self)
-        self.btn_gen = QPushButton(get_icon("warp", "#ffffff"), " Generate Free WARP Key")
+        self.btn_gen = QPushButton(get_icon("warp", "#ffffff"), f" {tr('btn_gen_warp', lang)}")
         self.btn_gen.setObjectName("primaryBtn")
         self.btn_gen.clicked.connect(self._generate_warp)
         btn_paste = QPushButton(get_icon("copy", "#34d399"), " Paste URI")
         btn_paste.clicked.connect(self._paste_uri)
-        btn_clear = QPushButton("Clear")
+        btn_clear = QPushButton(tr("btn_clear", lang))
         btn_clear.clicked.connect(self._clear_fields)
         top_btns.addWidget(self.spinner)
         top_btns.addWidget(self.btn_gen)
         top_btns.addWidget(btn_paste)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         top_btns.addWidget(HelpBadge(tr_help("warp", lang), self))
         top_btns.addWidget(btn_clear)
         root.addLayout(top_btns)
@@ -234,23 +234,23 @@ class MasqueDialog(QDialog, WorkerMixin):
     def __init__(self, *, http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
         self.http_proxy_port = http_proxy_port
-        self.setWindowTitle("Add MASQUE Relay Config (Native Mahsa Xray-core)")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_masque_title", lang))
         self.resize(500, 520)
         self.result_server: ServerProfile | None = None
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
         self.spinner = SpinnerWidget(18, "#34d399", self)
-        self.btn_gen = QPushButton(get_icon("masque", "#ffffff"), " Generate Free Cloudflare MASQUE Key")
+        self.btn_gen = QPushButton(get_icon("masque", "#ffffff"), f" {tr('btn_gen_masque', lang)}")
         self.btn_gen.setObjectName("primaryBtn")
         self.btn_gen.clicked.connect(self._generate_masque)
         top.addWidget(self.spinner)
         top.addWidget(self.btn_gen, 1)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         top.addWidget(HelpBadge(tr_help("masque", lang), self))
         root.addLayout(top)
 
-        self.lbl_status = QLabel("Runs natively inside Mahsa Xray-core (no external usque binary required).")
+        self.lbl_status = QLabel(tr("lbl_masque_desc", lang))
         self.lbl_status.setWordWrap(True)
         root.addWidget(self.lbl_status)
 

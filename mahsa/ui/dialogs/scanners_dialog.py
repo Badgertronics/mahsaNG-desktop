@@ -35,7 +35,7 @@ from mahsa.core.system_net import (
     icmp_ping,
     resolve_dns_direct,
 )
-from mahsa.i18n import tr_help
+from mahsa.i18n import tr, tr_help
 from mahsa.services.scanners import DnsScanResult, IpScanResult, scan_cdn_ips, scan_dns_servers
 from mahsa.services.speedtest import SpeedTestResult, run_updl_speedtest
 from mahsa.services.telegram_proxy import (
@@ -53,7 +53,8 @@ from mahsa.ui.workers import WorkerMixin
 class CdnIpScannerDialog(QDialog, WorkerMixin):
     def __init__(self, *, apply_ip_cb=None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("CDN Clean IP Scanner (Cloudflare / Custom CIDR)")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_ip_scanner_title", lang))
         self.resize(680, 560)
         self.apply_ip_cb = apply_ip_cb
         self._cancel = threading.Event()
@@ -220,7 +221,8 @@ class CdnIpScannerDialog(QDialog, WorkerMixin):
 class DnsScannerDialog(QDialog, WorkerMixin):
     def __init__(self, *, apply_dns_cb=None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("DNS & DoH Scanner (with Poisoning Detection)")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_dns_scanner_title", lang))
         self.resize(680, 480)
         self.apply_dns_cb = apply_dns_cb
         self.results: list[DnsScanResult] = []
@@ -302,7 +304,8 @@ class DnsScannerDialog(QDialog, WorkerMixin):
 class TelegramProxyDialog(QDialog, WorkerMixin):
     def __init__(self, *, socks_port: int = 10808, http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Telegram Proxy Finder (MTProto & Local SOCKS5)")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_telegram_title", lang))
         self.resize(650, 480)
         self.socks_port = socks_port
         self.http_proxy_port = http_proxy_port
@@ -389,7 +392,8 @@ class TelegramProxyDialog(QDialog, WorkerMixin):
 class NetworkToolsDialog(QDialog, WorkerMixin):
     def __init__(self, *, socks_port: int = 10808, http_port: int = 10809, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Network Tools & LAN Info")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_net_tools_title", lang))
         self.resize(620, 520)
         self.socks_port = socks_port
         self.http_port = http_port
@@ -486,7 +490,8 @@ class NetworkToolsDialog(QDialog, WorkerMixin):
 class SpeedTestDialog(QDialog, WorkerMixin):
     def __init__(self, http_port: int, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Upload / Download Speed Test")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_speedtest_title", lang))
         self.resize(440, 270)
         self.http_port = http_port
 

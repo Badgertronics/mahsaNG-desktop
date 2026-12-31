@@ -18,27 +18,27 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import FragmentMode, ISP_PRESETS, XUDP_QUIC_MODES
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.models import FragmentSettings
 from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
 
 class FragmentSettingsDialog(QDialog):
-    def __init__(self, current: FragmentSettings, *, title: str = "Fragment / GFW Settings", parent=None) -> None:
+    def __init__(self, current: FragmentSettings, *, title: str = "", parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(title)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(title or tr("dlg_fragment_title", lang))
         self.resize(480, 560)
         self.result_settings = copy.deepcopy(current)
 
         root = QVBoxLayout(self)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr = QHBoxLayout()
         hdr.addStretch(1)
         hdr.addWidget(HelpBadge(tr_help("fragment", lang), self))
         root.addLayout(hdr)
 
         # ---- Fragmentation ----
-        grp_frag = QGroupBox("TLS / Packet Fragmentation")
+        grp_frag = QGroupBox(tr("grp_frag", lang))
         ff = QFormLayout(grp_frag)
 
         self.cb_isp_preset = QComboBox()
@@ -74,7 +74,7 @@ class FragmentSettingsDialog(QDialog):
         root.addWidget(grp_frag)
 
         # ---- Fake Host ----
-        grp_fake = QGroupBox("Fake Host / Random Subdomain")
+        grp_fake = QGroupBox(tr("grp_fake_host", lang))
         fh = QFormLayout(grp_fake)
         self.chk_fake_host = QCheckBox("Enable Fake Host Override (supports {rand}.domain or *.domain)")
         self.chk_fake_host.setChecked(current.fake_host_enabled)
@@ -85,7 +85,7 @@ class FragmentSettingsDialog(QDialog):
         root.addWidget(grp_fake)
 
         # ---- Mux ----
-        grp_mux = QGroupBox("Mux & XUDP Tuning")
+        grp_mux = QGroupBox(tr("grp_mux", lang))
         fm = QFormLayout(grp_mux)
         self.chk_mux = QCheckBox("Enable Mux")
         self.chk_mux.setChecked(current.mux_enabled)
@@ -105,7 +105,7 @@ class FragmentSettingsDialog(QDialog):
         root.addWidget(grp_mux)
 
         # ---- WARP Chaining ----
-        grp_warp = QGroupBox("Internal WARP Chaining")
+        grp_warp = QGroupBox(tr("grp_warp_chain", lang))
         fw = QVBoxLayout(grp_warp)
         self.chk_warp_before = QCheckBox("WARP Before (Connect to Proxy through Internal WARP)")
         self.chk_warp_before.setChecked(current.warp_before)
@@ -118,6 +118,7 @@ class FragmentSettingsDialog(QDialog):
         root.addWidget(grp_warp)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(btns, lang)
         btns.accepted.connect(self._on_save)
         btns.rejected.connect(self.reject)
         root.addWidget(btns)

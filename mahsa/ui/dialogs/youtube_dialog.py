@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import ISP_PRESETS
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.models import ServerProfile
 from mahsa.services.youtube_service import build_youtube_serverless_profile
 from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
@@ -23,19 +23,16 @@ from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 class YouTubeConfigDialog(QDialog):
     def __init__(self, *, isp: str = "mci", socks_port: int = 10808, http_port: int = 10809, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Add YouTube Direct / ServerLess TLS Fragment Config")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_youtube_title", lang))
         self.resize(480, 380)
         self.socks_port = socks_port
         self.http_port = http_port
         self.result_server: ServerProfile | None = None
 
         root = QVBoxLayout(self)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr = QHBoxLayout()
-        info = QLabel(
-            "Connects to YouTube, Google, and X/Twitter without any remote VPN server using "
-            "Mahsa Xray-core TLS Fragment + DoH (ServerLess)."
-        )
+        info = QLabel(tr("lbl_youtube_desc", lang))
         info.setWordWrap(True)
         hdr.addWidget(info, 1)
         hdr.addWidget(HelpBadge(tr_help("youtube", lang), self))
@@ -74,6 +71,7 @@ class YouTubeConfigDialog(QDialog):
         self._load_isp()
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(btns, lang)
         btns.accepted.connect(self._on_ok)
         btns.rejected.connect(self.reject)
         root.addWidget(btns)

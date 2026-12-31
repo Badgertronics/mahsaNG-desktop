@@ -8,6 +8,7 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from mahsa.constants import ConnectionMode
+from mahsa.i18n import tr
 
 
 class MahsaTrayIcon(QSystemTrayIcon):
@@ -15,7 +16,10 @@ class MahsaTrayIcon(QSystemTrayIcon):
         icon = QIcon(str(icon_path)) if icon_path and icon_path.exists() else main_window.windowIcon()
         super().__init__(icon, main_window)
         self.main_window = main_window
-        self.setToolTip("MahsaNG Desktop — Disconnected")
+        self._lang = getattr(getattr(getattr(main_window, "storage", None), "settings", None), "language", "en")
+        self._connected = False
+        self._server_name = ""
+        self.setToolTip(tr("tray_disconnected", self._lang))
 
         self.menu = QMenu()
         self.act_show = QAction("Show / Hide Window", self.menu)
@@ -45,15 +49,28 @@ class MahsaTrayIcon(QSystemTrayIcon):
         self.menu.addAction(self.act_quit)
         self.setContextMenu(self.menu)
         self.activated.connect(self._on_activated)
+        self.apply_language(self._lang)
+
+    def apply_language(self, lang: str) -> None:
+        self._lang = lang
+        self.act_show.setText(tr("tray_show_hide", lang))
+        self.mode_menu.setTitle(tr("tray_conn_mode", lang))
+        self.act_mode_sys.setText(tr("mode_system_proxy", lang))
+        self.act_mode_tun.setText(tr("mode_tun_vpn", lang))
+        self.act_mode_proxy.setText(tr("mode_proxy_only", lang))
+        self.act_quit.setText(tr("tray_quit", lang))
+        self.update_state(self._connected, self._server_name)
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self.main_window.toggle_window_visibility()
 
     def update_state(self, connected: bool, server_name: str = "") -> None:
+        self._connected = connected
+        self._server_name = server_name
         if connected:
-            self.act_toggle_conn.setText("Disconnect")
-            self.setToolTip(f"MahsaNG Desktop — Connected: {server_name}")
+            self.act_toggle_conn.setText(tr("btn_disconnect", self._lang))
+            self.setToolTip(tr("tray_connected", self._lang).format(name=server_name))
         else:
-            self.act_toggle_conn.setText("Connect")
-            self.setToolTip("MahsaNG Desktop — Disconnected")
+            self.act_toggle_conn.setText(tr("btn_connect", self._lang))
+            self.setToolTip(tr("tray_disconnected", self._lang))

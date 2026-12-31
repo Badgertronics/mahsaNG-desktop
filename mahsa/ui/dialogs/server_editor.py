@@ -43,7 +43,7 @@ from mahsa.constants import (
     XHTTP_MODES,
     XTLS_FLOWS,
 )
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.models import ServerProfile
 from mahsa.ui.widgets.modern_controls import HelpBadge
 
@@ -64,11 +64,11 @@ class ServerEditorDialog(QDialog):
         )
         self.all_servers = all_servers or []
         proto = self.profile.protocol_enum
-        self.setWindowTitle(f"Edit {proto.label} Server")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_server_editor_title", lang).format(proto=proto.label))
         self.resize(560, 620)
 
         root = QVBoxLayout(self)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr = QHBoxLayout()
         hdr.addStretch(1)
         hdr.addWidget(HelpBadge(tr_help("server_editor", lang), self))
@@ -83,6 +83,7 @@ class ServerEditorDialog(QDialog):
             self._build_standard_ui(root, proto)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(buttons, lang)
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)

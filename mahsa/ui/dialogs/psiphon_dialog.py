@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import PSIPHON_COUNTRIES, PSIPHON_PROTOCOLS
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.models import PsiphonSettings
 from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
@@ -25,12 +25,12 @@ from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 class PsiphonSettingsDialog(QDialog):
     def __init__(self, current: PsiphonSettings, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Psiphon Tunnel Settings")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_psiphon_title", lang))
         self.resize(480, 440)
         self.result_settings = current
 
         root = QVBoxLayout(self)
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr = QHBoxLayout()
         hdr.addStretch(1)
         hdr.addWidget(HelpBadge(tr_help("psiphon", lang), self))
@@ -93,6 +93,7 @@ class PsiphonSettingsDialog(QDialog):
         root.addLayout(form)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(btns, lang)
         btns.accepted.connect(self._on_save)
         btns.rejected.connect(self.reject)
         root.addWidget(btns)

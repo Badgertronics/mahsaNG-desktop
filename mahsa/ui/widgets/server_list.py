@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QTableView,
 )
 
+from mahsa.i18n import tr
 from mahsa.models import ServerProfile
 from mahsa.ui.icons import get_icon
 
@@ -29,7 +30,7 @@ SERVER_ID_ROLE = Qt.ItemDataRole.UserRole
 SORT_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 BADGE_COLOR_ROLE = Qt.ItemDataRole.UserRole + 2
 
-HEADERS = ["Protocol", "Remarks", "Endpoint", "Transport / TLS", "Ping"]
+HEADER_KEYS = ["col_protocol", "col_remarks", "col_endpoint", "col_transport", "col_ping"]
 
 
 class ServerTableModel(QAbstractTableModel):
@@ -42,6 +43,13 @@ class ServerTableModel(QAbstractTableModel):
         self._active_id: str = ""
         self._sort_column: int = -1
         self._sort_order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
+        self._lang: str = "en"
+
+    def set_language(self, lang: str) -> None:
+        self._lang = lang
+        self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(HEADER_KEYS) - 1)
+        if self._servers:
+            self.dataChanged.emit(self.index(0, 4), self.index(len(self._servers) - 1, 4), [Qt.ItemDataRole.DisplayRole])
 
     def _sort_servers_inplace(self) -> None:
         if self._sort_column < 0 or not self._servers:
@@ -117,8 +125,8 @@ class ServerTableModel(QAbstractTableModel):
 
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            if 0 <= section < len(HEADERS):
-                return HEADERS[section]
+            if 0 <= section < len(HEADER_KEYS):
+                return tr(HEADER_KEYS[section], self._lang)
         return None
 
     def server_at(self, row: int) -> ServerProfile | None:
@@ -196,7 +204,7 @@ class ServerTableModel(QAbstractTableModel):
             if role == Qt.ItemDataRole.DisplayRole:
                 if ms > 0:
                     return f"{ms} ms"
-                return "Timeout" if ms < 0 else "—"
+                return tr("ping_timeout", self._lang) if ms < 0 else "—"
             if role == SORT_KEY_ROLE:
                 if ms > 0:
                     return (0, ms)
@@ -346,6 +354,9 @@ class ServerTableWidget(QTableView):
         """O(1) active badge update — preserves user sorting, selection, and scroll position."""
         self._model.set_active_id(active_id)
 
+    def set_language(self, lang: str) -> None:
+        self._model.set_language(lang)
+
     def rowCount(self) -> int:
         return self._model.rowCount()
 
@@ -393,17 +404,18 @@ class ServerTableWidget(QTableView):
         multi = len(sids) > 1
         suffix = f" ({len(sids)})" if multi else ""
 
+        lang = self._model._lang
         menu = QMenu(self)
-        act_conn = menu.addAction(get_icon("connect", "#34d399"), "Connect\tEnter")
-        act_edit = menu.addAction(get_icon("edit", "#94a3b8"), "Edit Config\tCtrl+E")
-        act_share = menu.addAction(get_icon("qr", "#94a3b8"), "Share URI / QR\tCtrl+Q")
-        act_frag = menu.addAction(get_icon("fragment", "#fbbf24"), "Fragment / WARP Override")
+        act_conn = menu.addAction(get_icon("connect", "#34d399"), f"{tr('ctx_connect', lang)}\tEnter")
+        act_edit = menu.addAction(get_icon("edit", "#94a3b8"), f"{tr('ctx_edit', lang)}\tCtrl+E")
+        act_share = menu.addAction(get_icon("qr", "#94a3b8"), f"{tr('ctx_share', lang)}\tCtrl+Q")
+        act_frag = menu.addAction(get_icon("fragment", "#fbbf24"), tr("ctx_frag_override", lang))
         menu.addSeparator()
-        act_tcp = menu.addAction(get_icon("ping", "#38bdf8"), f"TCP Ping{suffix}\tCtrl+P")
-        act_real = menu.addAction(get_icon("speed", "#34d399"), f"Real Delay Test{suffix}\tCtrl+R")
+        act_tcp = menu.addAction(get_icon("ping", "#38bdf8"), f"{tr('ctx_tcping', lang)}{suffix}\tCtrl+P")
+        act_real = menu.addAction(get_icon("speed", "#34d399"), f"{tr('ctx_realping', lang)}{suffix}\tCtrl+R")
         menu.addSeparator()
-        act_dup = menu.addAction(get_icon("copy", "#94a3b8"), f"Duplicate{suffix}\tCtrl+D")
-        act_del = menu.addAction(get_icon("trash", "#f87171"), f"Delete{suffix}\tDel")
+        act_dup = menu.addAction(get_icon("copy", "#94a3b8"), f"{tr('ctx_duplicate', lang)}{suffix}\tCtrl+D")
+        act_del = menu.addAction(get_icon("trash", "#f87171"), f"{tr('ctx_delete', lang)}{suffix}\tDel")
 
         chosen = menu.exec(self.viewport().mapToGlobal(pos))
         if chosen == act_conn:

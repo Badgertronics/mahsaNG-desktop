@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa import __app_name__, __version__
-from mahsa.i18n import tr_help
+from mahsa.i18n import tr, tr_help
 from mahsa.services.updater import (
     GITHUB_RELEASES_URL,
     UpdateInfo,
@@ -44,7 +44,9 @@ class AppUpdateDialog(QDialog, WorkerMixin):
 
     def __init__(self, update_info: UpdateInfo | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"{__app_name__} — Software Update")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self._lang = lang
+        self.setWindowTitle(f"{tr('app_title', lang)} — {tr('app_update_title', lang)}")
         self.resize(560, 440)
         self._info: UpdateInfo | None = update_info
         self._downloaded_path: Path | None = None
@@ -54,9 +56,8 @@ class AppUpdateDialog(QDialog, WorkerMixin):
 
         hdr = QHBoxLayout()
         self.spinner = SpinnerWidget(20, "#34d399", self)
-        self.lbl_title = QLabel(f"Current Version: v{__version__}")
+        self.lbl_title = QLabel(tr("lbl_current_version", lang).format(version=__version__))
         self.lbl_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #34d399;")
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         hdr.addWidget(self.spinner)
         hdr.addWidget(self.lbl_title, 1)
         hdr.addWidget(HelpBadge(tr_help("app_update", lang), self))
@@ -77,18 +78,18 @@ class AppUpdateDialog(QDialog, WorkerMixin):
         root.addWidget(self.progress)
 
         btn_row = QHBoxLayout()
-        self.btn_recheck = QPushButton(get_icon("refresh", "#94a3b8", 16), " Check Again")
+        self.btn_recheck = QPushButton(get_icon("refresh", "#94a3b8", 16), f" {tr('btn_check_again', lang)}")
         self.btn_recheck.clicked.connect(self._start_check)
 
-        self.btn_github = QPushButton(get_icon("globe", "#38bdf8", 16), " Open GitHub Release")
+        self.btn_github = QPushButton(get_icon("globe", "#38bdf8", 16), f" {tr('btn_open_github', lang)}")
         self.btn_github.clicked.connect(self._open_release_page)
 
-        self.btn_download = QPushButton(get_icon("download", "#ffffff", 16), " Download & Update")
+        self.btn_download = QPushButton(get_icon("download", "#ffffff", 16), f" {tr('btn_download_update', lang)}")
         self.btn_download.setObjectName("primaryBtn")
         self.btn_download.setEnabled(False)
         self.btn_download.clicked.connect(self._start_download)
 
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(tr("btn_close", lang))
         self.btn_close.clicked.connect(self.accept)
 
         btn_row.addWidget(self.btn_recheck)
@@ -131,21 +132,20 @@ class AppUpdateDialog(QDialog, WorkerMixin):
         self.lbl_status.setText(f"Update check failed: {err}")
 
     def _apply_info(self, info: UpdateInfo) -> None:
+        lang = self._lang
         if info.has_update:
-            self.lbl_title.setText(f"Update Available: v{info.current_version}  →  v{info.latest_version}")
+            self.lbl_title.setText(tr("lbl_update_available", lang).format(current=info.current_version, latest=info.latest_version))
             cached = find_cached_update_asset(info)
             if cached is not None:
                 self._downloaded_path = cached
-                self.lbl_status.setText(
-                    f"Already downloaded & verified ({cached.name}) — ready to install immediately!"
-                )
-                self.btn_download.setText(" Install Downloaded Update")
+                self.lbl_status.setText(tr("lbl_already_downloaded", lang).format(name=cached.name))
+                self.btn_download.setText(f" {tr('btn_install_downloaded', lang)}")
                 self.btn_download.setEnabled(True)
             elif info.asset_url:
                 self._downloaded_path = None
                 size_mb = f" ({info.asset_size / (1024 * 1024):.1f} MB)" if info.asset_size else ""
-                self.lbl_status.setText(f"Ready to download: {info.asset_name}{size_mb}")
-                self.btn_download.setText(" Download & Update")
+                self.lbl_status.setText(tr("lbl_ready_download", lang).format(name=info.asset_name, size=size_mb))
+                self.btn_download.setText(f" {tr('btn_download_update', lang)}")
                 self.btn_download.setEnabled(True)
             else:
                 self._downloaded_path = None
@@ -153,9 +153,9 @@ class AppUpdateDialog(QDialog, WorkerMixin):
                 self.btn_download.setEnabled(False)
         else:
             self._downloaded_path = None
-            self.lbl_title.setText(f"You are up to date (v{info.current_version})")
-            self.lbl_status.setText(f"Latest release on GitHub: {info.tag_name}")
-            self.btn_download.setText(" Download & Update")
+            self.lbl_title.setText(tr("lbl_up_to_date", lang).format(current=info.current_version))
+            self.lbl_status.setText(f"{info.tag_name}")
+            self.btn_download.setText(f" {tr('btn_download_update', lang)}")
             self.btn_download.setEnabled(False)
 
         self.changelog_view.setMarkdown(info.changelog or f"### {info.release_name}\n\nNo release notes provided.")

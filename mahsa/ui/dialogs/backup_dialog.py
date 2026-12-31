@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.backup import BackupError, export_backup, restore_backup
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.storage import StorageManager
 from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 
@@ -27,18 +27,16 @@ class BackupRestoreDialog(QDialog):
         super().__init__(parent)
         self.storage = storage
         self.restored = False
-        self.setWindowTitle("Config Backup & Restore")
+        lang = storage.settings.language
+        self.setWindowTitle(tr("dlg_backup_title", lang))
         self.resize(460, 260)
 
         root = QVBoxLayout(self)
         hdr = QHBoxLayout()
-        info = QLabel(
-            "Back up all servers, subscriptions, settings, routing rules, and Internal WARP profile "
-            "into a single file. Optionally enter a password to encrypt with AES-256-GCM."
-        )
+        info = QLabel(tr("lbl_backup_desc", lang))
         info.setWordWrap(True)
         hdr.addWidget(info, 1)
-        hdr.addWidget(HelpBadge(tr_help("backup", storage.settings.language), self))
+        hdr.addWidget(HelpBadge(tr_help("backup", lang), self))
         root.addLayout(hdr)
 
         form = QFormLayout()
@@ -52,16 +50,17 @@ class BackupRestoreDialog(QDialog):
         root.addLayout(form)
 
         row = QHBoxLayout()
-        btn_backup = QPushButton("Export Backup (.mahsabak)")
+        btn_backup = QPushButton(tr("btn_export_backup", lang))
         btn_backup.setObjectName("primaryBtn")
         btn_backup.clicked.connect(self._do_backup)
-        btn_restore = QPushButton("Restore from Backup")
+        btn_restore = QPushButton(tr("btn_restore_backup", lang))
         btn_restore.clicked.connect(self._do_restore)
         row.addWidget(btn_backup)
         row.addWidget(btn_restore)
         root.addLayout(row)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        apply_button_box_i18n(btns, lang)
         btns.rejected.connect(self.accept)
         root.addWidget(btns)
 

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from mahsa.i18n import tr_help
+from mahsa.i18n import tr, tr_help
 from mahsa.services.qr_utils import compact_qr_payload, generate_qr_png_bytes, save_qr_png
 from mahsa.ui.widgets.modern_controls import HelpBadge
 
@@ -25,13 +25,13 @@ from mahsa.ui.widgets.modern_controls import HelpBadge
 class QRShareDialog(QDialog):
     def __init__(self, title: str, uri_text: str, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Share — {title}")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_qr_title", lang).format(title=title))
         self.setMinimumSize(460, 560)
         self.resize(560, 680)
         self.uri_text = uri_text
         self._qr_pixmap: QPixmap | None = None
 
-        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
         compact = compact_qr_payload(uri_text)
         raw_bytes = len(uri_text.encode("utf-8"))
         compact_bytes = len(compact.encode("utf-8"))
@@ -77,12 +77,12 @@ class QRShareDialog(QDialog):
         layout.addWidget(self.text_edit)
 
         btns = QHBoxLayout()
-        btn_copy = QPushButton("Copy URI")
+        btn_copy = QPushButton(tr("btn_copy_uri", lang))
         btn_copy.setObjectName("primaryBtn")
         btn_copy.clicked.connect(self._copy)
-        btn_save = QPushButton("Save QR PNG")
+        btn_save = QPushButton(tr("btn_save_qr", lang))
         btn_save.clicked.connect(self._save_png)
-        btn_close = QPushButton("Close")
+        btn_close = QPushButton(tr("btn_close", lang))
         btn_close.clicked.connect(self.accept)
         btns.addWidget(btn_copy)
         btns.addWidget(btn_save)

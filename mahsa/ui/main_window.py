@@ -232,7 +232,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.chk_malicious_block.toggled.connect(self._on_malicious_toggled)
         self._add_sidebar_row(self.chk_malicious_block, "opt_malicious_block")
 
-        self._nav_buttons: list[tuple[str, str, QPushButton]] = []
+        self._nav_buttons: list[tuple[str, str, str, QPushButton]] = []
         grouped_nav = [
             (
                 "section_configs",
@@ -288,7 +288,7 @@ class MainWindow(QMainWindow, WorkerMixin):
                 btn.setToolTip(self._h(opt_help_key))
                 btn.clicked.connect(handler)
                 self._add_sidebar_row(btn, opt_help_key)
-                self._nav_buttons.append((key, ico_name, btn))
+                self._nav_buttons.append((key, ico_name, opt_help_key, btn))
         self.nav_layout.addStretch(1)
 
         outer.addWidget(self.sidebar)
@@ -550,10 +550,24 @@ class MainWindow(QMainWindow, WorkerMixin):
             badge.set_help_text(self._h(help_key))
         self.lbl_servers_header.setText(self._t("servers_header"))
         color = self._icon_color()
-        for key, ico_name, btn in self._nav_buttons:
+        for key, ico_name, opt_help_key, btn in self._nav_buttons:
             btn.setIcon(get_icon(ico_name, color, 16))
             btn.setText(f" {self._t(key)}")
-            btn.setToolTip(self._t(key))
+            btn.setToolTip(self._h(opt_help_key))
+        # Update connection mode combo texts while preserving selection
+        self.cb_mode.blockSignals(True)
+        self.cb_mode.setItemText(0, self._t("mode_system_proxy"))
+        self.cb_mode.setItemText(1, self._t("mode_tun_vpn"))
+        self.cb_mode.setItemText(2, self._t("mode_proxy_only"))
+        self.cb_mode.blockSignals(False)
+        # Rebuild Add & Tools menus in active language
+        self.btn_add.setMenu(self._build_add_menu())
+        self.btn_tools.setMenu(self._build_tools_menu())
+        # Update table headers, context menu, tabs, and tray
+        self.server_table.set_language(lang)
+        self.refresh_tabs()
+        if self.tray:
+            self.tray.apply_language(lang)
         self.ed_search.setPlaceholderText(self._t("search_placeholder"))
         self.btn_add.setToolTip(self._h("opt_btn_add"))
         self.ed_search.setToolTip(self._h("opt_search"))

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from mahsa.constants import DomainStrategy, RoutingMode
 from mahsa.core.assets_manager import AssetsManager
-from mahsa.i18n import tr_help
+from mahsa.i18n import apply_button_box_i18n, tr, tr_help
 from mahsa.storage import StorageManager
 from mahsa.ui.widgets.modern_controls import HelpBadge, with_help
 from mahsa.ui.widgets.spinner import SpinnerWidget
@@ -36,7 +36,8 @@ class RoutingAndPerAppDialog(QDialog):
     def __init__(self, storage: StorageManager, parent=None) -> None:
         super().__init__(parent)
         self.storage = storage
-        self.setWindowTitle("Routing Rules & Per-App Split Tunneling")
+        lang = storage.settings.language
+        self.setWindowTitle(tr("dlg_routing_title", lang))
         self.resize(620, 560)
 
         root = QVBoxLayout(self)
@@ -80,9 +81,9 @@ class RoutingAndPerAppDialog(QDialog):
         self.ed_proxy = QPlainTextEdit("\n".join(storage.routing.proxy_rules))
         self.ed_direct = QPlainTextEdit("\n".join(storage.routing.direct_rules))
         self.ed_block = QPlainTextEdit("\n".join(storage.routing.block_rules))
-        tabs.addTab(self.ed_proxy, "Proxy Rules")
-        tabs.addTab(self.ed_direct, "Direct Rules")
-        tabs.addTab(self.ed_block, "Blocked Rules")
+        tabs.addTab(self.ed_proxy, tr("tab_proxy_rules", lang))
+        tabs.addTab(self.ed_direct, tr("tab_direct_rules", lang))
+        tabs.addTab(self.ed_block, tr("tab_block_rules", lang))
 
         # Per-App / Process tab
         per_w = QWidget()
@@ -96,7 +97,7 @@ class RoutingAndPerAppDialog(QDialog):
         pl.addWidget(QLabel("Process / Executable names (one per line, e.g. chrome.exe, firefox, telegram):"))
         self.ed_apps = QPlainTextEdit("\n".join(storage.routing.per_app_list))
         pl.addWidget(self.ed_apps, 1)
-        tabs.addTab(per_w, "Per-App Bypass List")
+        tabs.addTab(per_w, tr("tab_per_app", lang))
 
         preset_row = QHBoxLayout()
         btn_ir = QPushButton("Load Iran GFW Direct/Block Presets")
@@ -106,6 +107,7 @@ class RoutingAndPerAppDialog(QDialog):
         root.addLayout(preset_row)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        apply_button_box_i18n(btns, lang)
         btns.accepted.connect(self._on_save)
         btns.rejected.connect(self.reject)
         root.addWidget(btns)
@@ -138,7 +140,8 @@ class GeoAssetsDialog(QDialog, WorkerMixin):
     def __init__(self, assets_mgr: AssetsManager, parent=None) -> None:
         super().__init__(parent)
         self.assets_mgr = assets_mgr
-        self.setWindowTitle("GeoIP / GeoSite Assets Manager")
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        self.setWindowTitle(tr("dlg_geo_title", lang))
         self.resize(620, 420)
 
         root = QVBoxLayout(self)
