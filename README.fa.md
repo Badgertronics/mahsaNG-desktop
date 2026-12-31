@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/mahsa_logo.jpg" alt="لوگوی MahsaNG Desktop" width="420">
+  <img src="assets/mahsa_logo.png" alt="لوگوی MahsaNG Desktop" width="420">
 </p>
 
 <div dir="rtl">

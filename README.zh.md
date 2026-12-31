@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/mahsa_logo.jpg" alt="MahsaNG Desktop Logo" width="420">
+  <img src="assets/mahsa_logo.png" alt="MahsaNG Desktop Logo" width="420">
 </p>
 
 # 🛡️ MahsaNG Desktop (Windows & Linux)

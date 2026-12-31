@@ -275,7 +275,7 @@ class AboutAndHelpDialog(QDialog, WorkerMixin):
         hdr.addStretch(1)
         hdr.addWidget(HelpBadge(tr_help("about", lang), self))
         root.addLayout(hdr)
-        logo_path = get_bundled_assets_dir() / "mahsa_logo.jpg"
+        logo_path = get_bundled_assets_dir() / "mahsa_logo.png"
         if logo_path.exists():
             lbl_logo = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
             pix = QPixmap(str(logo_path))
