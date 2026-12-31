@@ -15,3 +15,6 @@ dist/
 Thumbs.db
 data/
 runtime/
+
+dist_release/
+

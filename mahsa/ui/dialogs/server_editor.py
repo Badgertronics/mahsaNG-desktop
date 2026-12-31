@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -101,7 +102,7 @@ class ServerEditorDialog(QDialog):
                 continue
             item = QListWidgetItem(f"[{srv.protocol_enum.label}] {srv.remarks} ({srv.endpoint_display()})")
             item.setData(256, srv.id)
-            item.setCheckState(2 if srv.id in self.profile.chain_ids else 0)
+            item.setCheckState(Qt.CheckState.Checked if srv.id in self.profile.chain_ids else Qt.CheckState.Unchecked)
             self.chain_list.addItem(item)
         root.addWidget(self.chain_list, 1)
 
@@ -382,7 +383,7 @@ class ServerEditorDialog(QDialog):
             ids: list[str] = []
             for i in range(self.chain_list.count()):
                 it = self.chain_list.item(i)
-                if it.checkState():
+                if it.checkState() == Qt.CheckState.Checked:
                     ids.append(str(it.data(256)))
             if len(ids) < 2:
                 QMessageBox.warning(self, "Chain Config", "Select at least 2 hop servers.")

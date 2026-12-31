@@ -1,18 +1,16 @@
-"""CDN Clean IP Scanner, DNS Scanner, Telegram Proxy Finder, Network Tools & Speed Test Dialogs."""
+"""CDN Clean IP Scanner, DNS Scanner, Telegram Proxy Finder, Network Tools & Speed Test Dialogs (crash-safe & animated)."""
 
 from __future__ import annotations
 
 import json
 import threading
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -46,17 +44,17 @@ from mahsa.services.telegram_proxy import (
     ping_telegram_proxies,
 )
 from mahsa.ui.widgets.qr_dialog import QRShareDialog
-from mahsa.ui.workers import FunctionWorker
+from mahsa.ui.widgets.spinner import SpinnerWidget
+from mahsa.ui.workers import WorkerMixin
 
 
-class CdnIpScannerDialog(QDialog):
+class CdnIpScannerDialog(QDialog, WorkerMixin):
     def __init__(self, *, apply_ip_cb=None, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("CDN Clean IP Scanner (Cloudflare / Custom CIDR)")
         self.resize(680, 560)
         self.apply_ip_cb = apply_ip_cb
         self._cancel = threading.Event()
-        self._worker: FunctionWorker | None = None
         self.results: list[IpScanResult] = []
 
         root = QVBoxLayout(self)
@@ -84,12 +82,14 @@ class CdnIpScannerDialog(QDialog):
         root.addLayout(form)
 
         ctrl = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
         self.btn_start = QPushButton("Start Scan")
         self.btn_start.setObjectName("primaryBtn")
         self.btn_start.clicked.connect(self._start_scan)
         self.btn_stop = QPushButton("Stop")
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self._stop_scan)
+        ctrl.addWidget(self.spinner)
         ctrl.addWidget(self.btn_start)
         ctrl.addWidget(self.btn_stop)
         root.addLayout(ctrl)
@@ -99,6 +99,7 @@ class CdnIpScannerDialog(QDialog):
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["IP Address", "Port", "Latency (ms)", "TLS"])
+        self.table.setSortingEnabled(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         root.addWidget(self.table, 1)
 
@@ -123,23 +124,31 @@ class CdnIpScannerDialog(QDialog):
         self.results.clear()
         self.table.setRowCount(0)
         self.progress.setValue(0)
+        self.spinner.start()
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
         cidrs = [c.strip() for c in self.ed_cidrs.text().split(",") if c.strip()]
 
-        self._worker = FunctionWorker(
-            scan_cdn_ips,
-            cidrs,
-            port=self.sp_port.value(),
-            sni=self.ed_sni.text().strip(),
-            sample_size=self.sp_sample.value(),
-            max_latency_ms=self.sp_max_ms.value(),
-            check_tls=self.chk_tls.isChecked(),
+        def _scan(progress_cb=None):
+            return scan_cdn_ips(
+                cidrs,
+                port=self.sp_port.value(),
+                sni=self.ed_sni.text().strip(),
+                sample_size=self.sp_sample.value(),
+                max_latency_ms=self.sp_max_ms.value(),
+                check_tls=self.chk_tls.isChecked(),
+                cancel_event=self._cancel,
+                progress_cb=(lambda done, tot, _g: progress_cb(int((done / max(1, tot)) * 100), f"{done}/{tot}")) if progress_cb else None,
+            )
+
+        self.run_bg(
+            _scan,
+            pass_progress=True,
             cancel_event=self._cancel,
+            on_progress=lambda p, _m: self.progress.setValue(p),
+            on_ok=self._on_done,
+            on_err=self._on_err,
         )
-        self._worker.finished_result.connect(self._on_done)
-        self._worker.failed.connect(self._on_err)
-        self._worker.start()
 
     def _stop_scan(self) -> None:
         self._cancel.set()
@@ -147,24 +156,28 @@ class CdnIpScannerDialog(QDialog):
     def _on_done(self, items: list[IpScanResult]) -> None:
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
+        self.spinner.stop()
         self.progress.setValue(100)
         self.results = items
+        self.table.setSortingEnabled(False)
         self.table.setRowCount(len(items))
         for r, item in enumerate(items):
             self.table.setItem(r, 0, QTableWidgetItem(item.ip))
             self.table.setItem(r, 1, QTableWidgetItem(str(item.port)))
             self.table.setItem(r, 2, QTableWidgetItem(f"{item.latency_ms} ms"))
             self.table.setItem(r, 3, QTableWidgetItem("OK" if item.tls_ok else "TCP"))
+        self.table.setSortingEnabled(True)
 
     def _on_err(self, err: str) -> None:
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
+        self.spinner.stop()
         QMessageBox.warning(self, "Scan Error", err)
 
     def _selected_ip(self) -> str:
         row = self.table.currentRow()
-        if 0 <= row < len(self.results):
-            return self.results[row].ip
+        if row >= 0 and self.table.item(row, 0):
+            return self.table.item(row, 0).text()
         return ""
 
     def _copy_selected(self) -> None:
@@ -188,22 +201,33 @@ class CdnIpScannerDialog(QDialog):
             self.apply_ip_cb(ip)
             QMessageBox.information(self, "Applied", f"Applied clean IP {ip} to selected config / WARP.")
 
+    def closeEvent(self, event) -> None:
+        self._cancel.set()
+        self.detach_all_workers()
+        super().closeEvent(event)
 
-class DnsScannerDialog(QDialog):
+    def done(self, r: int) -> None:
+        self._cancel.set()
+        self.detach_all_workers()
+        super().done(r)
+
+
+class DnsScannerDialog(QDialog, WorkerMixin):
     def __init__(self, *, apply_dns_cb=None, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("DNS & DoH Scanner (with Poisoning Detection)")
         self.resize(680, 480)
         self.apply_dns_cb = apply_dns_cb
         self.results: list[DnsScanResult] = []
-        self._worker: FunctionWorker | None = None
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
         self.ed_domain = QLineEdit("youtube.com")
         self.btn_scan = QPushButton("Scan DNS Servers")
         self.btn_scan.setObjectName("primaryBtn")
         self.btn_scan.clicked.connect(self._scan)
+        top.addWidget(self.spinner)
         top.addWidget(QLabel("Test Domain:"))
         top.addWidget(self.ed_domain, 1)
         top.addWidget(self.btn_scan)
@@ -211,6 +235,7 @@ class DnsScannerDialog(QDialog):
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Name", "IP", "UDP Ping", "DoH Ping", "Resolved", "Status"])
+        self.table.setSortingEnabled(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         root.addWidget(self.table, 1)
 
@@ -227,14 +252,19 @@ class DnsScannerDialog(QDialog):
 
     def _scan(self) -> None:
         self.btn_scan.setEnabled(False)
-        self._worker = FunctionWorker(scan_dns_servers, test_domain=self.ed_domain.text().strip() or "youtube.com")
-        self._worker.finished_result.connect(self._on_done)
-        self._worker.failed.connect(lambda e: (self.btn_scan.setEnabled(True), QMessageBox.warning(self, "Error", e)))
-        self._worker.start()
+        self.spinner.start()
+        self.run_bg(
+            scan_dns_servers,
+            test_domain=self.ed_domain.text().strip() or "youtube.com",
+            on_ok=self._on_done,
+            on_err=lambda e: (self.btn_scan.setEnabled(True), self.spinner.stop(), QMessageBox.warning(self, "Error", e)),
+        )
 
     def _on_done(self, items: list[DnsScanResult]) -> None:
         self.btn_scan.setEnabled(True)
+        self.spinner.stop()
         self.results = items
+        self.table.setSortingEnabled(False)
         self.table.setRowCount(len(items))
         for r, it in enumerate(items):
             self.table.setItem(r, 0, QTableWidgetItem(it.name))
@@ -244,6 +274,7 @@ class DnsScannerDialog(QDialog):
             self.table.setItem(r, 4, QTableWidgetItem(it.resolved_ip or "—"))
             status = "POISONED!" if it.poisoned else ("Clean" if (it.udp_ms > 0 or it.doh_ms > 0) else "Unreachable")
             self.table.setItem(r, 5, QTableWidgetItem(status))
+        self.table.setSortingEnabled(True)
 
     def _apply(self) -> None:
         row = self.table.currentRow()
@@ -252,8 +283,16 @@ class DnsScannerDialog(QDialog):
             self.apply_dns_cb(it.doh_url or it.ip, it.ip)
             QMessageBox.information(self, "Applied", f"Remote DNS updated to {it.doh_url or it.ip}")
 
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
 
-class TelegramProxyDialog(QDialog):
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)
+
+
+class TelegramProxyDialog(QDialog, WorkerMixin):
     def __init__(self, *, socks_port: int = 10808, http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Telegram Proxy Finder (MTProto & Local SOCKS5)")
@@ -261,15 +300,16 @@ class TelegramProxyDialog(QDialog):
         self.socks_port = socks_port
         self.http_proxy_port = http_proxy_port
         self.proxies: list[TelegramProxy] = []
-        self._worker: FunctionWorker | None = None
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
         self.btn_fetch = QPushButton("Fetch & Test MTProto Proxies")
         self.btn_fetch.setObjectName("primaryBtn")
         self.btn_fetch.clicked.connect(self._fetch)
         btn_local = QPushButton(f"Open Local SOCKS5 (127.0.0.1:{socks_port}) in Telegram")
         btn_local.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(local_socks_tg_link(self.socks_port))))
+        top.addWidget(self.spinner)
         top.addWidget(self.btn_fetch)
         top.addWidget(btn_local)
         root.addLayout(top)
@@ -295,18 +335,21 @@ class TelegramProxyDialog(QDialog):
 
     def _fetch(self) -> None:
         self.btn_fetch.setEnabled(False)
+        self.spinner.start()
 
         def _work() -> list[TelegramProxy]:
             items = fetch_telegram_proxies(http_proxy_port=self.http_proxy_port)
             return ping_telegram_proxies(items)
 
-        self._worker = FunctionWorker(_work)
-        self._worker.finished_result.connect(self._on_done)
-        self._worker.failed.connect(lambda e: (self.btn_fetch.setEnabled(True), QMessageBox.warning(self, "Error", e)))
-        self._worker.start()
+        self.run_bg(
+            _work,
+            on_ok=self._on_done,
+            on_err=lambda e: (self.btn_fetch.setEnabled(True), self.spinner.stop(), QMessageBox.warning(self, "Error", e)),
+        )
 
     def _on_done(self, items: list[TelegramProxy]) -> None:
         self.btn_fetch.setEnabled(True)
+        self.spinner.stop()
         self.proxies = items
         self.table.setRowCount(len(items))
         for r, p in enumerate(items):
@@ -325,22 +368,31 @@ class TelegramProxyDialog(QDialog):
         if 0 <= row < len(self.proxies):
             QDesktopServices.openUrl(QUrl(self.proxies[row].tg_link))
 
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
 
-class NetworkToolsDialog(QDialog):
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)
+
+
+class NetworkToolsDialog(QDialog, WorkerMixin):
     def __init__(self, *, socks_port: int = 10808, http_port: int = 10809, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Network Tools & LAN Info")
         self.resize(620, 520)
         self.socks_port = socks_port
         self.http_port = http_port
-        self._worker: FunctionWorker | None = None
 
         root = QVBoxLayout(self)
         target_row = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
         self.ed_host = QLineEdit("google.com")
         self.sp_port = QSpinBox()
         self.sp_port.setRange(1, 65535)
         self.sp_port.setValue(443)
+        target_row.addWidget(self.spinner)
         target_row.addWidget(QLabel("Host/IP:"))
         target_row.addWidget(self.ed_host, 1)
         target_row.addWidget(QLabel("Port:"))
@@ -351,8 +403,8 @@ class NetworkToolsDialog(QDialog):
         for label, fn in (
             ("LAN Info", self._show_lan),
             ("LAN QR", self._show_lan_qr),
-            ("Direct IP", lambda: self._run_bg(lambda: json.dumps(fetch_ip_info(None), indent=2))),
-            ("VPN IP", lambda: self._run_bg(lambda: json.dumps(fetch_ip_info(self.http_port), indent=2))),
+            ("Direct IP", lambda: self._run_task(lambda: json.dumps(fetch_ip_info(None), indent=2))),
+            ("VPN IP", lambda: self._run_task(lambda: json.dumps(fetch_ip_info(self.http_port), indent=2))),
         ):
             b = QPushButton(label)
             b.clicked.connect(fn)
@@ -361,11 +413,11 @@ class NetworkToolsDialog(QDialog):
 
         row2 = QHBoxLayout()
         for label, fn in (
-            ("DNS Direct", lambda: self._run_bg(lambda: "\n".join(resolve_dns_direct(self.ed_host.text().strip())))),
-            ("Ping", lambda: self._run_bg(lambda: icmp_ping(self.ed_host.text().strip()))),
-            ("TCP Check", lambda: self._run_bg(lambda: check_tcp_port(self.ed_host.text().strip(), self.sp_port.value())[2])),
-            ("HTTP Direct", lambda: self._run_bg(lambda: check_http_url(self.ed_host.text().strip(), None)[2])),
-            ("HTTP via VPN", lambda: self._run_bg(lambda: check_http_url(self.ed_host.text().strip(), self.http_port)[2])),
+            ("DNS Direct", lambda: self._run_task(lambda: "\n".join(resolve_dns_direct(self.ed_host.text().strip())))),
+            ("Ping", lambda: self._run_task(lambda: icmp_ping(self.ed_host.text().strip()))),
+            ("TCP Check", lambda: self._run_task(lambda: check_tcp_port(self.ed_host.text().strip(), self.sp_port.value())[2])),
+            ("HTTP Direct", lambda: self._run_task(lambda: check_http_url(self.ed_host.text().strip(), None)[2])),
+            ("HTTP via VPN", lambda: self._run_task(lambda: check_http_url(self.ed_host.text().strip(), self.http_port)[2])),
         ):
             b = QPushButton(label)
             b.clicked.connect(fn)
@@ -388,35 +440,44 @@ class NetworkToolsDialog(QDialog):
         self._show_lan()
 
     def _show_lan(self) -> None:
-        ips = get_lan_ips()
-        lines = [
-            "=== Local LAN Proxy Info ===",
-            f"LAN IPs: {', '.join(ips)}",
-            f"HTTP Proxy:  http://{ips[0]}:{self.http_port}",
-            f"SOCKS5 Proxy: socks5://{ips[0]}:{self.socks_port}",
-            "(Enable 'Allow LAN / Proxy Sharing' in Settings to accept LAN devices.)",
-        ]
-        self.output.appendPlainText("\n".join(lines) + "\n")
+        self._run_task(
+            lambda: "\n".join(
+                [
+                    "=== Local LAN Proxy Info ===",
+                    f"LAN IPs: {', '.join(ips := get_lan_ips())}",
+                    f"HTTP Proxy:   http://{ips[0]}:{self.http_port}",
+                    f"SOCKS5 Proxy: socks5://{ips[0]}:{self.socks_port}",
+                ]
+            )
+        )
 
     def _show_lan_qr(self) -> None:
         ip = get_lan_ips()[0]
         QRShareDialog("LAN SOCKS5 Proxy", f"socks://{ip}:{self.socks_port}#MahsaNG-LAN", self).exec()
 
-    def _run_bg(self, fn) -> None:
-        self.output.appendPlainText("Running...")
-        self._worker = FunctionWorker(fn)
-        self._worker.finished_result.connect(lambda res: self.output.appendPlainText(str(res) + "\n"))
-        self._worker.failed.connect(lambda err: self.output.appendPlainText(f"Error: {err}\n"))
-        self._worker.start()
+    def _run_task(self, fn) -> None:
+        self.spinner.start()
+        self.run_bg(
+            fn,
+            on_ok=lambda res: (self.spinner.stop(), self.output.appendPlainText(str(res) + "\n")),
+            on_err=lambda err: (self.spinner.stop(), self.output.appendPlainText(f"Error: {err}\n")),
+        )
+
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)
 
 
-class SpeedTestDialog(QDialog):
+class SpeedTestDialog(QDialog, WorkerMixin):
     def __init__(self, http_port: int, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Upload / Download Speed Test")
-        self.resize(420, 260)
+        self.resize(440, 270)
         self.http_port = http_port
-        self._worker: FunctionWorker | None = None
 
         root = QVBoxLayout(self)
         form = QFormLayout()
@@ -433,9 +494,13 @@ class SpeedTestDialog(QDialog):
         form.addRow("", self.chk_ul)
         root.addLayout(form)
 
+        row_st = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
         self.lbl_res = QLabel("Ready. Connect to a server before running speed test.")
         self.lbl_res.setWordWrap(True)
-        root.addWidget(self.lbl_res)
+        row_st.addWidget(self.spinner)
+        row_st.addWidget(self.lbl_res, 1)
+        root.addLayout(row_st)
 
         btns = QHBoxLayout()
         self.btn_run = QPushButton("Start Speed Test")
@@ -449,20 +514,21 @@ class SpeedTestDialog(QDialog):
 
     def _start(self) -> None:
         self.btn_run.setEnabled(False)
+        self.spinner.start()
         self.lbl_res.setText("Testing speed through active proxy...")
-        self._worker = FunctionWorker(
+        self.run_bg(
             run_updl_speedtest,
             self.http_port,
             self.sp_size.value(),
             test_download=self.chk_dl.isChecked(),
             test_upload=self.chk_ul.isChecked(),
+            on_ok=self._on_done,
+            on_err=lambda e: (self.btn_run.setEnabled(True), self.spinner.stop(), self.lbl_res.setText(f"Error: {e}")),
         )
-        self._worker.finished_result.connect(self._on_done)
-        self._worker.failed.connect(lambda e: (self.btn_run.setEnabled(True), self.lbl_res.setText(f"Error: {e}")))
-        self._worker.start()
 
     def _on_done(self, res: SpeedTestResult) -> None:
         self.btn_run.setEnabled(True)
+        self.spinner.stop()
         if res.error:
             self.lbl_res.setText(f"Speed test failed: {res.error}")
         else:
@@ -470,3 +536,11 @@ class SpeedTestDialog(QDialog):
                 f"Download: {res.download_mbps:.2f} Mbps ({res.download_elapsed_s:.2f}s)\n"
                 f"Upload:   {res.upload_mbps:.2f} Mbps ({res.upload_elapsed_s:.2f}s)"
             )
+
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)

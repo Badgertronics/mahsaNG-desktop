@@ -1,7 +1,8 @@
-"""Get Free Configs, Rotating Configs, EMS/Tunnel & Chain, and Donate Config Dialogs."""
+"""Get Free Configs (unlimited + 12 live sources + live MainWindow sync), Rotating Configs, and Donate Config Dialogs."""
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -9,12 +10,13 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QTabWidget,
@@ -27,20 +29,23 @@ from mahsa.models import RotatingConfigSettings, ServerProfile
 from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.free_configs import ensure_free_subscription, fetch_free_configs
 from mahsa.storage import StorageManager
-from mahsa.ui.workers import FunctionWorker
+from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.spinner import SpinnerWidget
+from mahsa.ui.workers import WorkerMixin
 
 
-class FreeAndRotatingDialog(QDialog):
+class FreeAndRotatingDialog(QDialog, WorkerMixin):
+    configs_updated = Signal(int)
+
     def __init__(self, storage: StorageManager, *, rotate_now_cb=None, http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
         self.storage = storage
         self.rotate_now_cb = rotate_now_cb
         self.http_proxy_port = http_proxy_port
         self.imported_count = 0
-        self._worker: FunctionWorker | None = None
 
         self.setWindowTitle("Free Configs & Rotating Configs")
-        self.resize(560, 520)
+        self.resize(620, 580)
 
         root = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -49,13 +54,6 @@ class FreeAndRotatingDialog(QDialog):
         # ---- Tab 1: Get Free Configs ----
         t_free = QWidget()
         fl = QVBoxLayout(t_free)
-        note = QLabel(
-            "Fetch free community V2Ray/Xray configs (or plug in a custom Mahsa-compatible endpoint). "
-            "Note: Official encrypted mahsaserver.com feeds use closed-source Android client keys, so public "
-            "open-source pools and custom endpoints are used here."
-        )
-        note.setWordWrap(True)
-        fl.addWidget(note)
 
         form = QFormLayout()
         self.cb_isp = QComboBox()
@@ -67,31 +65,50 @@ class FreeAndRotatingDialog(QDialog):
 
         self.chk_apply_frag = QCheckBox("Auto-apply ISP TLS Fragment to fetched configs")
         self.chk_apply_frag.setChecked(True)
+
         self.sp_max = QSpinBox()
-        self.sp_max.setRange(5, 300)
-        self.sp_max.setValue(40)
+        self.sp_max.setRange(0, 100000)
+        self.sp_max.setSpecialValueText("Unlimited (All)")
+        self.sp_max.setValue(0)
 
-        default_urls = "\n".join(s["url"] for s in DEFAULT_FREE_CONFIG_SOURCES if s.get("url"))
-        if storage.settings.remote_config_url:
-            default_urls = storage.settings.remote_config_url + "\n" + default_urls
-        self.ed_urls = QPlainTextEdit(default_urls)
-        self.ed_urls.setMaximumHeight(110)
-
-        form.addRow("Your ISP:", self.cb_isp)
+        form.addRow("ISP Preset:", self.cb_isp)
         form.addRow("Max Configs:", self.sp_max)
         form.addRow("", self.chk_apply_frag)
-        form.addRow("Source URLs (1/line):", self.ed_urls)
         fl.addLayout(form)
 
-        self.lbl_free_status = QLabel("")
+        fl.addWidget(QLabel("Built-in Live GitHub Free Config Sources (check/uncheck):"))
+        self.sources_list = QListWidget()
+        self.sources_list.setMaximumHeight(165)
+        for src in DEFAULT_FREE_CONFIG_SOURCES:
+            item = QListWidgetItem(f"{src['name']} — {src['url']}")
+            item.setData(256, src["url"])
+            item.setCheckState(Qt.CheckState.Checked if src.get("enabled") else Qt.CheckState.Unchecked)
+            self.sources_list.addItem(item)
+        fl.addWidget(self.sources_list)
+
+        fl.addWidget(QLabel("Extra Custom Subscription / Mahsa Endpoint URLs (1 per line):"))
+        self.ed_custom_urls = QPlainTextEdit(storage.settings.remote_config_url or "")
+        self.ed_custom_urls.setPlaceholderText("https://example.com/my_sub.txt")
+        self.ed_custom_urls.setMaximumHeight(65)
+        fl.addWidget(self.ed_custom_urls)
+
+        prog_row = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        prog_row.addWidget(self.spinner)
+        prog_row.addWidget(self.progress, 1)
+        fl.addLayout(prog_row)
+
+        self.lbl_free_status = QLabel("Ready — fetched configs appear in the main server list immediately.")
         fl.addWidget(self.lbl_free_status)
 
-        self.btn_fetch = QPushButton("Fetch & Import Free Configs")
+        self.btn_fetch = QPushButton(get_icon("free", "#ffffff"), " Fetch & Import Free Configs")
         self.btn_fetch.setObjectName("primaryBtn")
         self.btn_fetch.clicked.connect(self._fetch_free)
         fl.addWidget(self.btn_fetch)
-        fl.addStretch(1)
-        tabs.addTab(t_free, "Get Free Configs")
+        tabs.addTab(t_free, get_icon("free", "#34d399"), "Free Configs")
 
         # ---- Tab 2: Rotating Configs ----
         t_rot = QWidget()
@@ -133,56 +150,80 @@ class FreeAndRotatingDialog(QDialog):
         rl.addLayout(rform)
 
         rbtns = QHBoxLayout()
-        btn_save_rot = QPushButton("Save Rotation Settings")
+        btn_save_rot = QPushButton(get_icon("refresh", "#ffffff"), " Save Rotation Settings")
         btn_save_rot.setObjectName("primaryBtn")
         btn_save_rot.clicked.connect(self._save_rotation)
-        btn_rot_now = QPushButton("Rotate Server Now")
+        btn_rot_now = QPushButton(get_icon("refresh", "#34d399"), " Rotate Server Now")
         btn_rot_now.clicked.connect(self._rotate_now)
         rbtns.addWidget(btn_save_rot)
         rbtns.addWidget(btn_rot_now)
         rl.addLayout(rbtns)
         rl.addStretch(1)
-        tabs.addTab(t_rot, "Rotating Configs")
+        tabs.addTab(t_rot, get_icon("refresh", "#34d399"), "Rotating Configs")
 
         close_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close_box.rejected.connect(self.accept)
         root.addWidget(close_box)
 
+    def _collect_selected_urls(self) -> list[str]:
+        urls: list[str] = []
+        for i in range(self.sources_list.count()):
+            it = self.sources_list.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                u = str(it.data(256) or "").strip()
+                if u:
+                    urls.append(u)
+        for ln in self.ed_custom_urls.toPlainText().splitlines():
+            if ln.strip():
+                urls.append(ln.strip())
+        return urls
+
     def _fetch_free(self) -> None:
-        urls = [u.strip() for u in self.ed_urls.toPlainText().splitlines() if u.strip()]
+        urls = self._collect_selected_urls()
         if not urls:
-            QMessageBox.warning(self, "No URLs", "Enter at least one config source URL.")
+            QMessageBox.warning(self, "No Sources", "Select at least one source or enter a custom URL.")
             return
         self.btn_fetch.setEnabled(False)
+        self.progress.setValue(5)
+        self.spinner.start()
         self.lbl_free_status.setText("Fetching free configs...")
         isp = str(self.cb_isp.currentData() or "mci")
         self.storage.settings.isp = isp
         self.storage.save_settings()
 
-        self._worker = FunctionWorker(
+        self.run_bg(
             fetch_free_configs,
             urls,
             isp=isp,
             apply_isp_fragment=self.chk_apply_frag.isChecked(),
             max_configs=self.sp_max.value(),
             http_proxy_port=self.http_proxy_port,
+            pass_progress=True,
+            on_progress=self._on_progress,
+            on_ok=self._on_fetch_done,
+            on_err=self._on_fetch_err,
         )
-        self._worker.finished_result.connect(self._on_fetch_done)
-        self._worker.failed.connect(self._on_fetch_err)
-        self._worker.start()
+
+    def _on_progress(self, pct: int, msg: str) -> None:
+        self.progress.setValue(pct)
+        self.lbl_free_status.setText(msg)
 
     def _on_fetch_done(self, profiles: list[ServerProfile]) -> None:
         self.btn_fetch.setEnabled(True)
+        self.spinner.stop()
+        self.progress.setValue(100)
         if not profiles:
-            self.lbl_free_status.setText("No valid configs fetched from sources.")
+            self.lbl_free_status.setText("No valid configs fetched from selected sources.")
             return
         sub = ensure_free_subscription(self.storage)
         count = self.storage.replace_subscription_servers(sub.id, profiles)
         self.imported_count = count
-        self.lbl_free_status.setText(f"Imported {count} free configs into '{sub.remarks}'!")
+        self.lbl_free_status.setText(f"Imported {count} configs into '{sub.remarks}' — main list updated live!")
+        self.configs_updated.emit(count)
 
     def _on_fetch_err(self, err: str) -> None:
         self.btn_fetch.setEnabled(True)
+        self.spinner.stop()
         self.lbl_free_status.setText(f"Fetch error: {err}")
 
     def _save_rotation(self) -> None:
@@ -195,11 +236,20 @@ class FreeAndRotatingDialog(QDialog):
             max_failures=self.sp_max_fail.value(),
         )
         self.storage.save_settings()
+        self.configs_updated.emit(0)
         QMessageBox.information(self, "Saved", "Rotating Configs settings saved.")
 
     def _rotate_now(self) -> None:
         if self.rotate_now_cb:
             self.rotate_now_cb()
+
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)
 
 
 class DonateConfigDialog(QDialog):
@@ -209,10 +259,7 @@ class DonateConfigDialog(QDialog):
         self.resize(500, 380)
 
         root = QVBoxLayout(self)
-        lbl = QLabel(
-            "Validate and prepare a V2Ray/Xray config to donate to community pools or MahsaNet.\n"
-            "Paste a config URI below (or use your currently selected server) to validate and copy."
-        )
+        lbl = QLabel("Validate and prepare a V2Ray/Xray config to share or donate:")
         lbl.setWordWrap(True)
         root.addWidget(lbl)
 
@@ -228,7 +275,7 @@ class DonateConfigDialog(QDialog):
         btn_val = QPushButton("Validate Config")
         btn_val.setObjectName("primaryBtn")
         btn_val.clicked.connect(self._validate)
-        btn_copy = QPushButton("Copy Shareable Link")
+        btn_copy = QPushButton(get_icon("copy", "#34d399"), " Copy Link")
         btn_copy.clicked.connect(self._copy)
         btn_close = QPushButton("Close")
         btn_close.clicked.connect(self.accept)

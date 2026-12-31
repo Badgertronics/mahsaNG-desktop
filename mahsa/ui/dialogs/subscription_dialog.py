@@ -25,7 +25,7 @@ from mahsa.constants import ProtocolType
 from mahsa.models import SubscriptionItem
 from mahsa.services.subscriptions import update_subscription
 from mahsa.storage import StorageManager
-from mahsa.ui.workers import FunctionWorker
+from mahsa.ui.workers import WorkerMixin
 
 
 class SubEditDialog(QDialog):
@@ -70,12 +70,11 @@ class SubEditDialog(QDialog):
         self.accept()
 
 
-class SubscriptionManagerDialog(QDialog):
+class SubscriptionManagerDialog(QDialog, WorkerMixin):
     def __init__(self, storage: StorageManager, *, http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
         self.storage = storage
         self.http_proxy_port = http_proxy_port
-        self._worker: FunctionWorker | None = None
         self.changed = False
 
         self.setWindowTitle("Subscription Groups")
@@ -141,10 +140,14 @@ class SubscriptionManagerDialog(QDialog):
             return
         sub = self.storage.subscriptions[row]
         self.lbl_status.setText(f"Updating {sub.remarks}...")
-        self._worker = FunctionWorker(update_subscription, self.storage, sub, http_proxy_port=self.http_proxy_port)
-        self._worker.finished_result.connect(lambda n: (setattr(self, "changed", True), self.lbl_status.setText(f"Updated {sub.remarks}: {n} configs."), self._refresh()))
-        self._worker.failed.connect(lambda e: QMessageBox.warning(self, "Update Error", e))
-        self._worker.start()
+        self.run_bg(
+            update_subscription,
+            self.storage,
+            sub,
+            http_proxy_port=self.http_proxy_port,
+            on_ok=lambda n: (setattr(self, "changed", True), self.lbl_status.setText(f"Updated {sub.remarks}: {n} configs."), self._refresh()),
+            on_err=lambda e: QMessageBox.warning(self, "Update Error", e),
+        )
 
     def _delete(self) -> None:
         row = self.table.currentRow()
@@ -153,6 +156,14 @@ class SubscriptionManagerDialog(QDialog):
             self.storage.delete_subscription(sub.id, remove_servers=True)
             self.changed = True
             self._refresh()
+
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)
 
 
 class ConfigFilterDialog(QDialog):

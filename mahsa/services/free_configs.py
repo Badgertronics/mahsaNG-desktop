@@ -20,11 +20,12 @@ def fetch_free_configs(
     protocols_filter: set[str] | None = None,
     isp: str = "mci",
     apply_isp_fragment: bool = True,
-    max_configs: int = 50,
+    max_configs: int = 0,
     http_proxy_port: int | None = None,
+    progress_cb: Callable[[int, str], None] | None = None,
 ) -> list[ServerProfile]:
-    """Fetch free community/Mahsa-compatible configs from public or custom endpoints."""
-    source_urls = urls or [s["url"] for s in DEFAULT_FREE_CONFIG_SOURCES if s.get("enabled") and s.get("url")]
+    """Fetch free community/Mahsa-compatible configs. max_configs=0 means unlimited (all configs)."""
+    source_urls = [u.strip() for u in (urls or [s["url"] for s in DEFAULT_FREE_CONFIG_SOURCES if s.get("enabled") and s.get("url")]) if u.strip()]
     proxies = (
         {"http": f"http://127.0.0.1:{http_proxy_port}", "https": f"http://127.0.0.1:{http_proxy_port}"}
         if http_proxy_port
@@ -34,14 +35,16 @@ def fetch_free_configs(
     collected: list[ServerProfile] = []
     seen: set[str] = set()
     preset = ISP_PRESETS.get(isp, ISP_PRESETS["other"])
+    total_sources = max(1, len(source_urls))
 
-    for url in source_urls:
-        if not url.strip():
-            continue
+    for idx, url in enumerate(source_urls, start=1):
+        if progress_cb:
+            short = url.rsplit("/", 1)[-1] or url
+            progress_cb(int(((idx - 1) / total_sources) * 95), f"Fetching ({idx}/{total_sources}): {short} [{len(collected)} configs]...")
         try:
             resp = requests.get(
-                url.strip(),
-                timeout=18,
+                url,
+                timeout=(8, 20),
                 proxies=proxies,
                 headers={"User-Agent": "MahsaNG-Desktop/1.0"},
             )
@@ -63,10 +66,14 @@ def fetch_free_configs(
                         "interval": str(preset["interval"]),
                     }
                 collected.append(p)
-                if len(collected) >= max_configs:
+                if max_configs > 0 and len(collected) >= max_configs:
+                    if progress_cb:
+                        progress_cb(100, f"Fetched {len(collected)} configs (limit reached).")
                     return collected
         except Exception:
             continue
+    if progress_cb:
+        progress_cb(100, f"Done: {len(collected)} unique configs fetched.")
     return collected
 
 

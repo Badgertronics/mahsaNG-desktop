@@ -49,11 +49,16 @@ class SystemProxyManager:
     def disable(self) -> None:
         if not self.enabled and self._snapshot is None:
             return
-        if sys.platform == "win32":
-            self._disable_windows()
-        elif sys.platform.startswith("linux"):
-            self._disable_linux()
-        self.enabled = False
+        try:
+            if sys.platform == "win32":
+                self._disable_windows()
+            elif sys.platform.startswith("linux"):
+                self._disable_linux()
+        except Exception:
+            pass
+        finally:
+            self._snapshot = None
+            self.enabled = False
 
     # ---- Windows WinINET ----
 

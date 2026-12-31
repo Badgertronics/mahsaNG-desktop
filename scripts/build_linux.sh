@@ -2,22 +2,25 @@
 set -euo pipefail
 
 VERSION="${1:-1.0.0}"
+VERSION="${VERSION#v}"
 ARCH="${2:-amd64}"
+TAR_ARCH="${3:-x86_64}"
 
-echo "Building MahsaNG Desktop v${VERSION} for Linux (${ARCH})..."
+echo "Building MahsaNG Desktop v${VERSION} for Linux (${ARCH} / ${TAR_ARCH})..."
 python3 -m pip install --upgrade pip pyinstaller
 python3 -m pip install -r requirements.txt
 
 pyinstaller --noconfirm --clean --windowed \
     --name "mahsang-desktop" \
     --add-data "assets:assets" \
+    --collect-submodules mahsa \
+    --hidden-import PySide6.QtSvg \
+    --hidden-import PySide6.QtSvgWidgets \
     mahsa_gui.py
 
-# Portable tarball
-mkdir -p dist/release
-tar -czf "dist/release/MahsaNG-Desktop-v${VERSION}-linux-${ARCH}.tar.gz" -C dist mahsang-desktop
+mkdir -p dist_release
+tar -czf "dist_release/MahsaNG-Desktop-v${VERSION}-linux-${TAR_ARCH}.tar.gz" -C dist mahsang-desktop
 
-# Debian .deb package
 PKG_ROOT="dist/deb_build/mahsang-desktop_${VERSION}_${ARCH}"
 rm -rf "${PKG_ROOT}"
 mkdir -p "${PKG_ROOT}/DEBIAN"
@@ -38,7 +41,7 @@ chmod +x "${PKG_ROOT}/usr/bin/mahsang-desktop"
 cat > "${PKG_ROOT}/usr/share/applications/mahsang-desktop.desktop" <<'EOF'
 [Desktop Entry]
 Name=MahsaNG Desktop
-Comment=Cross-platform V2Ray/Xray VPN Client with Fragment, DoH & WARP Noise
+Comment=Cross-platform V2Ray/Xray VPN Client with Fragment, DoH, WARP Noise & MASQUE
 Exec=/usr/bin/mahsang-desktop %u
 Icon=mahsang-desktop
 Terminal=false
@@ -55,9 +58,10 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: Badgertronics <Badgertronics@users.noreply.github.com>
 Description: Cross-platform Windows & Linux desktop rewrite of MahsaNG
- V2Ray/Xray GUI client with TLS/HTTPS Fragment, DoH over Fragment,
- WireGuard/WARP Noise, MASQUE, Rotating Configs, and CDN/DNS Scanners.
+ V2Ray/Xray GUI client with native Mahsa Xray-core support for MASQUE,
+ Hysteria2, WireGuard Noise, TLS/HTTPS Fragment, DoH, Rotating Configs,
+ and CDN/DNS Scanners.
 EOF
 
-dpkg-deb --build "${PKG_ROOT}" "dist/release/mahsang-desktop_${VERSION}_${ARCH}.deb"
-echo "Linux packages ready in dist/release/"
+dpkg-deb --build "${PKG_ROOT}" "dist_release/mahsang-desktop_${VERSION}_${ARCH}.deb"
+ls -lh dist_release/

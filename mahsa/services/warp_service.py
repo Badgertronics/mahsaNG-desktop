@@ -14,7 +14,7 @@ from mahsa.models import ServerProfile, WarpProfile
 
 try:
     from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import x25519
+    from cryptography.hazmat.primitives.asymmetric import ec, x25519
 
     HAS_X25519 = True
 except ImportError:  # pragma: no cover
@@ -137,12 +137,83 @@ def warp_to_server_profile(warp: WarpProfile) -> ServerProfile:
     )
 
 
+def generate_masque_p256_keypair() -> tuple[str, str]:
+    """Generate an ECDSA P-256 PKCS#8 PEM private key and SPKI base64 public key for Mahsa Xray-core MASQUE."""
+    if not HAS_X25519:
+        raise RuntimeError("cryptography package is required for ECDSA P-256 MASQUE key generation.")
+    priv = ec.generate_private_key(ec.SECP256R1())
+    priv_pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("ascii")
+    pub_der = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return priv_pem, base64.b64encode(pub_der).decode("ascii")
+
+
+def register_cloudflare_masque(
+    *,
+    remarks: str = "Mahsa MASQUE",
+    endpoint: str = "162.159.198.1",
+    port: int = 443,
+    transport: str = "h3",
+    http_proxy_port: int | None = None,
+    timeout: float = 15.0,
+) -> ServerProfile:
+    """Register a Cloudflare MASQUE P-256 identity (or fall back to local P-256 PEM if offline)."""
+    priv_pem, pub_spki_b64 = generate_masque_p256_keypair()
+    local_addr = "172.16.0.2/32"
+    try:
+        install_id = secrets.token_urlsafe(16)
+        tos = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        payload = {
+            "key": pub_spki_b64,
+            "install_id": install_id,
+            "fcm_token": f"{install_id}:APA91b{secrets.token_urlsafe(32)}",
+            "tos": tos,
+            "model": "PC",
+            "serial_number": install_id[:12],
+            "locale": "en_US",
+        }
+        headers = {
+            "Content-Type": "application/json; charset=UTF-8",
+            "User-Agent": "okhttp/3.12.1",
+            "CF-Client-Version": "a-6.11-2223",
+        }
+        proxies = (
+            {"http": f"http://127.0.0.1:{http_proxy_port}", "https": f"http://127.0.0.1:{http_proxy_port}"}
+            if http_proxy_port
+            else None
+        )
+        r = requests.post(CLOUDFLARE_WARP_REG_URL, json=payload, headers=headers, proxies=proxies, timeout=timeout)
+        if r.ok:
+            data = r.json()
+            iface = data.get("config", {}).get("interface", {}).get("addresses", {})
+            v4 = iface.get("v4", "172.16.0.2")
+            v6 = iface.get("v6", "")
+            local_addr = f"{v4}/32,{v6}/128" if v6 else f"{v4}/32"
+    except Exception:
+        pass
+
+    return build_masque_profile(
+        remarks=remarks,
+        endpoint=endpoint,
+        port=port,
+        transport=transport,
+        private_key_pem=priv_pem,
+        local_address=local_addr,
+    )
+
+
 def build_masque_profile(
     *,
     remarks: str = "Mahsa MASQUE",
     endpoint: str = "162.159.198.1",
     port: int = 443,
-    transport: str = "http3",
+    transport: str = "h3",
     sni: str = "consumer-masque.cloudflareclient.com",
     dns: str = "1.1.1.1",
     mtu: int = 1280,
@@ -153,12 +224,20 @@ def build_masque_profile(
     wnoise: str = "quic",
     wnoisecount: str = "10",
     wpayloadsize: str = "5-10",
+    private_key_pem: str = "",
+    local_address: str = "172.16.0.2/32",
 ) -> ServerProfile:
+    norm_transport = "h2" if str(transport).lower() in ("h2", "http2") else "h3"
+    key_pem = private_key_pem.strip()
+    if not key_pem and HAS_X25519:
+        key_pem, _ = generate_masque_p256_keypair()
     return ServerProfile(
         protocol=ProtocolType.MASQUE.value,
         remarks=remarks,
         address=endpoint,
         port=int(port),
+        user_id=key_pem,
+        local_address=local_address,
         sni=sni,
         allow_insecure=allow_insecure,
         mtu=mtu,
@@ -167,7 +246,7 @@ def build_masque_profile(
         wnoisecount=wnoisecount,
         wpayloadsize=wpayloadsize,
         extra={
-            "transport": transport,
+            "transport": norm_transport,
             "dns": dns,
             "pin_sha256": pin_sha256,
             "ech_doh": ech_doh,

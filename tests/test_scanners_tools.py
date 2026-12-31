@@ -26,7 +26,8 @@ def test_warp_keygen_and_reserved_and_masque():
 
     masque = build_masque_profile(endpoint="162.159.198.1", port=443)
     assert masque.protocol == "masque"
-    assert masque.extra["transport"] == "http3"
+    assert masque.extra["transport"] == "h3"
+    assert "BEGIN PRIVATE KEY" in masque.user_id
 
 
 def test_youtube_serverless_generator():

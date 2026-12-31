@@ -1,14 +1,16 @@
-"""Main Window for MahsaNG Desktop — full feature parity with MahsaNG Android."""
+"""Main Window for MahsaNG Desktop — iconic, non-blocking async, multi-select, sortable, v2rayN shortcuts."""
 
 from __future__ import annotations
 
 import copy
 import json
+import threading
+from enum import Enum
 from pathlib import Path
 
 import requests
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -30,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa import __app_name__, __version__
-from mahsa.constants import ConnectionMode, ProtocolType
+from mahsa.constants import ConnectionMode, ProtocolType, get_bundled_assets_dir
 from mahsa.core.assets_manager import AssetsManager
 from mahsa.core.system_net import SystemProxyManager, TunManager
 from mahsa.core.xray_manager import CoreManager, TrafficStats, format_speed
@@ -39,7 +41,7 @@ from mahsa.models import FragmentSettings, ServerProfile, new_id
 from mahsa.parsers.uri_parser import export_batch, export_uri, parse_batch, parse_uri
 from mahsa.services.free_configs import RotatingConfigEngine
 from mahsa.services.qr_utils import decode_qr_from_image
-from mahsa.services.speedtest import batch_tcping, real_ping_profile, tcping, test_http_delay
+from mahsa.services.speedtest import batch_tcping, real_ping_profile, test_http_delay
 from mahsa.services.subscriptions import update_all_subscriptions
 from mahsa.storage import StorageManager
 from mahsa.ui.dialogs.backup_dialog import BackupRestoreDialog
@@ -60,14 +62,23 @@ from mahsa.ui.dialogs.settings_dialog import SettingsDialog
 from mahsa.ui.dialogs.subscription_dialog import ConfigFilterDialog, SubscriptionManagerDialog
 from mahsa.ui.dialogs.warp_dialog import MasqueDialog, WarpDialog
 from mahsa.ui.dialogs.youtube_dialog import YouTubeConfigDialog
+from mahsa.ui.icons import get_icon
 from mahsa.ui.theme import get_stylesheet
 from mahsa.ui.tray import MahsaTrayIcon
 from mahsa.ui.widgets.qr_dialog import QRShareDialog
 from mahsa.ui.widgets.server_list import ServerTableWidget
-from mahsa.ui.workers import FunctionWorker
+from mahsa.ui.widgets.spinner import LoadingBanner, SpinnerWidget
+from mahsa.ui.workers import WorkerMixin
 
 
-class MainWindow(QMainWindow):
+class ConnState(str, Enum):
+    DISCONNECTED = "disconnected"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    DISCONNECTING = "disconnecting"
+
+
+class MainWindow(QMainWindow, WorkerMixin):
     stats_updated = Signal(object)
     rotate_requested = Signal(object)
 
@@ -87,29 +98,39 @@ class MainWindow(QMainWindow):
             log_fn=self.core.emit_log,
         )
 
-        self._active_workers: list[FunctionWorker] = []
         self._filter_protocols: set[str] = set()
         self._filter_only_ok: bool = False
-        self._active_sub_filter: str | None = None  # None = All, "" = Default, else sub_id
+        self._active_sub_filter: str | None = None
         self._force_quit = False
+        self._conn_state: ConnState = ConnState.DISCONNECTED
+        self._pending_reconnect_id: str = ""
+        self._ping_cancel = threading.Event()
         self.tray: MahsaTrayIcon | None = None
+        self._free_dialog: FreeAndRotatingDialog | None = None
 
-        icon_path = Path(__file__).resolve().parents[2] / "assets" / "icon.png"
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
+        self.icon_path = get_bundled_assets_dir() / "icon.png"
+        if self.icon_path.exists():
+            self.setWindowIcon(QIcon(str(self.icon_path)))
 
-        self.resize(1160, 740)
+        self.resize(1200, 760)
         self.stats_updated.connect(self._on_stats_ui)
         self.rotate_requested.connect(self._on_rotate_server)
         self.core.add_stats_listener(lambda st: self.stats_updated.emit(st))
 
         self._build_ui()
+        self._setup_shortcuts()
         self.apply_theme_and_language()
         self.refresh_tabs()
         self.refresh_server_list()
 
+        # Watchdog: detect unexpected Xray exit and cleanly restore UI + proxy
+        self._watchdog = QTimer(self)
+        self._watchdog.setInterval(1500)
+        self._watchdog.timeout.connect(self._check_core_health)
+        self._watchdog.start()
+
         if enable_tray and MahsaTrayIcon.isSystemTrayAvailable():
-            self.tray = MahsaTrayIcon(self, icon_path if icon_path.exists() else None)
+            self.tray = MahsaTrayIcon(self, self.icon_path if self.icon_path.exists() else None)
             self.tray.show()
 
         if self.storage.settings.auto_connect_on_start and self.storage.get_selected_server():
@@ -120,6 +141,9 @@ class MainWindow(QMainWindow):
     def _t(self, key: str) -> str:
         return tr(key, self.storage.settings.language)
 
+    def _icon_color(self) -> str:
+        return "#047857" if self.storage.settings.theme == "light" else "#34d399"
+
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
@@ -127,17 +151,24 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # ---- Left Sidebar (MahsaNG Drawer) ----
+        # ---- Left Sidebar (Iconic MahsaNG Drawer) ----
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(235)
+        self.sidebar.setFixedWidth(225)
         side_outer = QVBoxLayout(self.sidebar)
-        side_outer.setContentsMargins(8, 12, 8, 10)
+        side_outer.setContentsMargins(8, 10, 8, 10)
         side_outer.setSpacing(4)
 
-        self.lbl_brand = QLabel(f"🛡️ {__app_name__}\nv{__version__}")
-        self.lbl_brand.setStyleSheet("font-size: 15px; font-weight: 700; color: #34d399; padding: 6px 8px;")
-        side_outer.addWidget(self.lbl_brand)
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(6, 4, 6, 8)
+        if self.icon_path.exists():
+            lbl_ico = QLabel()
+            lbl_ico.setPixmap(QPixmap(str(self.icon_path)).scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            brand_row.addWidget(lbl_ico)
+        self.lbl_brand = QLabel(f"{__app_name__}\nv{__version__}")
+        self.lbl_brand.setStyleSheet("font-size: 14px; font-weight: 700; color: #34d399;")
+        brand_row.addWidget(self.lbl_brand, 1)
+        side_outer.addLayout(brand_row)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -145,50 +176,53 @@ class MainWindow(QMainWindow):
         nav_container = QWidget()
         self.nav_layout = QVBoxLayout(nav_container)
         self.nav_layout.setContentsMargins(0, 0, 0, 0)
-        self.nav_layout.setSpacing(3)
+        self.nav_layout.setSpacing(2)
         scroll.setWidget(nav_container)
         side_outer.addWidget(scroll, 1)
 
-        # Inline toggles: Ads Block & Malicious Block (matching menu_drawer.xml)
+        # Inline toggles: Ads Block & Malicious Block
         self.chk_ads_block = QCheckBox(self._t("nav_ads_block"))
         self.chk_ads_block.setChecked(self.storage.routing.ads_block_enabled)
+        self.chk_ads_block.setIcon(get_icon("ads", "#f59e0b", 16))
         self.chk_ads_block.toggled.connect(self._on_ads_toggled)
         self.nav_layout.addWidget(self.chk_ads_block)
 
         self.chk_malicious_block = QCheckBox(self._t("nav_malicious_block"))
         self.chk_malicious_block.setChecked(self.storage.routing.malicious_block_enabled)
+        self.chk_malicious_block.setIcon(get_icon("shield_alert", "#ef4444", 16))
         self.chk_malicious_block.toggled.connect(self._on_malicious_toggled)
         self.nav_layout.addWidget(self.chk_malicious_block)
 
-        self._nav_buttons: list[tuple[str, QPushButton]] = []
+        self._nav_buttons: list[tuple[str, str, QPushButton]] = []
         nav_items = [
-            ("nav_free_configs", self.open_free_configs_dialog),
-            ("nav_warp_generate", lambda: self.open_warp_dialog("add")),
-            ("nav_warp_setup", lambda: self.open_warp_dialog("internal")),
-            ("nav_masque", self.open_masque_dialog),
-            ("nav_youtube", self.open_youtube_dialog),
-            ("nav_telegram_proxy", self.open_telegram_proxy_dialog),
-            ("nav_donate", self.open_donate_dialog),
-            ("nav_tunnel", lambda: self.open_server_editor(protocol=ProtocolType.CHAIN)),
-            ("nav_dns_scanner", self.open_dns_scanner_dialog),
-            ("nav_ip_scanner", self.open_ip_scanner_dialog),
-            ("nav_network_tools", self.open_network_tools_dialog),
-            ("nav_psiphon", self.open_psiphon_dialog),
-            ("nav_subscriptions", self.open_subscriptions_dialog),
-            ("nav_routing", self.open_routing_dialog),
-            ("nav_geo_assets", self.open_geo_assets_dialog),
-            ("nav_backup", self.open_backup_dialog),
-            ("nav_update", self.open_update_dialog),
-            ("nav_settings", self.open_settings_dialog),
-            ("nav_logcat", self.open_logcat_dialog),
-            ("nav_about", self.open_about_dialog),
+            ("nav_free_configs", "free", self.open_free_configs_dialog),
+            ("nav_warp_generate", "warp", lambda: self.open_warp_dialog("add")),
+            ("nav_warp_setup", "warp", lambda: self.open_warp_dialog("internal")),
+            ("nav_masque", "masque", self.open_masque_dialog),
+            ("nav_youtube", "youtube", self.open_youtube_dialog),
+            ("nav_telegram_proxy", "telegram", self.open_telegram_proxy_dialog),
+            ("nav_donate", "donate", self.open_donate_dialog),
+            ("nav_tunnel", "chain", lambda: self.open_server_editor(protocol=ProtocolType.CHAIN)),
+            ("nav_dns_scanner", "dns", self.open_dns_scanner_dialog),
+            ("nav_ip_scanner", "radar", self.open_ip_scanner_dialog),
+            ("nav_network_tools", "network", self.open_network_tools_dialog),
+            ("nav_psiphon", "psiphon", self.open_psiphon_dialog),
+            ("nav_subscriptions", "sub", self.open_subscriptions_dialog),
+            ("nav_routing", "route", self.open_routing_dialog),
+            ("nav_geo_assets", "geo", self.open_geo_assets_dialog),
+            ("nav_backup", "backup", self.open_backup_dialog),
+            ("nav_update", "update", self.open_update_dialog),
+            ("nav_settings", "settings", self.open_settings_dialog),
+            ("nav_logcat", "log", self.open_logcat_dialog),
+            ("nav_about", "info", self.open_about_dialog),
         ]
-        for key, handler in nav_items:
-            btn = QPushButton(self._t(key))
+        for key, ico_name, handler in nav_items:
+            btn = QPushButton(get_icon(ico_name, self._icon_color(), 16), f" {self._t(key)}")
             btn.setObjectName("navBtn")
+            btn.setToolTip(self._t(key))
             btn.clicked.connect(handler)
             self.nav_layout.addWidget(btn)
-            self._nav_buttons.append((key, btn))
+            self._nav_buttons.append((key, ico_name, btn))
         self.nav_layout.addStretch(1)
 
         outer.addWidget(self.sidebar)
@@ -200,25 +234,40 @@ class MainWindow(QMainWindow):
         right_l.setSpacing(0)
         outer.addWidget(right_w, 1)
 
-        # Top Toolbar
+        # Iconic Top Toolbar
         toolbar = QFrame()
         toolbar.setObjectName("toolbarBar")
         tb_l = QHBoxLayout(toolbar)
-        tb_l.setContentsMargins(12, 8, 12, 8)
-        tb_l.setSpacing(8)
+        tb_l.setContentsMargins(10, 8, 10, 8)
+        tb_l.setSpacing(6)
 
-        self.btn_add = QPushButton(self._t("btn_add"))
+        self.btn_add = QPushButton(get_icon("add", "#ffffff", 16), "")
         self.btn_add.setObjectName("primaryBtn")
+        self.btn_add.setToolTip("Add / Import Config (Ctrl+V clipboard)")
         self.btn_add.setMenu(self._build_add_menu())
 
         self.ed_search = QLineEdit()
         self.ed_search.setPlaceholderText(self._t("search_placeholder"))
         self.ed_search.textChanged.connect(lambda _: self.refresh_server_list())
 
-        self.btn_filter = QPushButton(self._t("btn_filter"))
+        self.btn_ping_quick = QPushButton(get_icon("ping", "#38bdf8", 16), "")
+        self.btn_ping_quick.setToolTip("TCP Ping Selected / All (Ctrl+P)")
+        self.btn_ping_quick.clicked.connect(self.tcping_selected_or_all)
+
+        self.btn_realping_quick = QPushButton(get_icon("speed", "#34d399", 16), "")
+        self.btn_realping_quick.setToolTip("Real Delay Test Selected / All (Ctrl+R)")
+        self.btn_realping_quick.clicked.connect(self.realping_selected_or_all)
+
+        self.btn_sort_quick = QPushButton(get_icon("sort", "#a78bfa", 16), "")
+        self.btn_sort_quick.setToolTip("Sort by Ping (Ctrl+S)")
+        self.btn_sort_quick.clicked.connect(self.sort_by_results)
+
+        self.btn_filter = QPushButton(get_icon("filter", "#94a3b8", 16), "")
+        self.btn_filter.setToolTip("Filter Protocols & Results")
         self.btn_filter.clicked.connect(self.open_filter_dialog)
 
-        self.btn_fragment = QPushButton(self._t("btn_fragment"))
+        self.btn_fragment = QPushButton(get_icon("fragment", "#fbbf24", 16), "")
+        self.btn_fragment.setToolTip("Fragment / Fake Host / WARP Chaining (Ctrl+G)")
         self.btn_fragment.clicked.connect(self.open_global_fragment_dialog)
 
         self.cb_mode = QComboBox()
@@ -230,16 +279,24 @@ class MainWindow(QMainWindow):
             self.cb_mode.setCurrentIndex(midx)
         self.cb_mode.currentIndexChanged.connect(self._on_mode_changed)
 
-        self.btn_tools = QPushButton(self._t("btn_tools"))
+        self.btn_tools = QPushButton(get_icon("tools", "#34d399", 16), "")
+        self.btn_tools.setToolTip("Tools & Bulk Actions")
         self.btn_tools.setMenu(self._build_tools_menu())
 
         tb_l.addWidget(self.btn_add)
         tb_l.addWidget(self.ed_search, 1)
+        tb_l.addWidget(self.btn_ping_quick)
+        tb_l.addWidget(self.btn_realping_quick)
+        tb_l.addWidget(self.btn_sort_quick)
         tb_l.addWidget(self.btn_filter)
         tb_l.addWidget(self.btn_fragment)
         tb_l.addWidget(self.cb_mode)
         tb_l.addWidget(self.btn_tools)
         right_l.addWidget(toolbar)
+
+        # Animated Loading Banner (shown during async ping/sub/connect operations)
+        self.loading_banner = LoadingBanner(self)
+        right_l.addWidget(self.loading_banner)
 
         # Subscription Group Tabs
         self.sub_tabs = QTabBar()
@@ -250,30 +307,32 @@ class MainWindow(QMainWindow):
         # Server Table
         content_wrap = QWidget()
         cw_l = QVBoxLayout(content_wrap)
-        cw_l.setContentsMargins(12, 8, 12, 8)
+        cw_l.setContentsMargins(10, 6, 10, 6)
         self.server_table = ServerTableWidget()
         self.server_table.server_selected.connect(self._on_server_selected)
         self.server_table.server_connect_requested.connect(self.connect_server_by_id)
         self.server_table.server_edit_requested.connect(self.edit_server_by_id)
         self.server_table.server_share_requested.connect(self.share_server_by_id)
-        self.server_table.server_duplicate_requested.connect(self.duplicate_server_by_id)
-        self.server_table.server_tcping_requested.connect(self.tcping_server_by_id)
-        self.server_table.server_realping_requested.connect(self.realping_server_by_id)
+        self.server_table.server_duplicate_requested.connect(self.duplicate_servers_by_ids)
+        self.server_table.server_tcping_requested.connect(self.tcping_servers_by_ids)
+        self.server_table.server_realping_requested.connect(self.realping_servers_by_ids)
         self.server_table.server_fragment_requested.connect(self.fragment_override_by_id)
-        self.server_table.server_delete_requested.connect(self.delete_server_by_id)
-        self.server_table.order_changed.connect(self._on_reorder)
+        self.server_table.server_delete_requested.connect(self.delete_servers_by_ids)
         cw_l.addWidget(self.server_table, 1)
         right_l.addWidget(content_wrap, 1)
 
-        # Bottom Status Bar + Connect Button
+        # Bottom Status Bar + Spinner + Connect Button
         status_bar = QFrame()
         status_bar.setObjectName("statusBarFrame")
         sb_l = QHBoxLayout(status_bar)
         sb_l.setContentsMargins(14, 10, 14, 10)
-        sb_l.setSpacing(12)
+        sb_l.setSpacing(10)
+
+        self.conn_spinner = SpinnerWidget(18, "#34d399", self)
 
         self.btn_test_status = QPushButton(self._t("status_disconnected"))
         self.btn_test_status.setFlat(True)
+        self.btn_test_status.setToolTip("Click to test active connection delay")
         self.btn_test_status.clicked.connect(self.test_active_connection)
 
         self.lbl_speed = QLabel("↑ 0 B/s  ↓ 0 B/s")
@@ -282,11 +341,13 @@ class MainWindow(QMainWindow):
         self.lbl_rot_badge = QLabel("")
         self.lbl_rot_badge.setStyleSheet("color: #34d399; font-weight: 600;")
 
-        self.btn_connect = QPushButton(self._t("btn_connect"))
+        self.btn_connect = QPushButton(get_icon("connect", "#042f2e", 16), f" {self._t('btn_connect')}")
         self.btn_connect.setObjectName("connectBtn")
         self.btn_connect.setProperty("connected", "false")
+        self.btn_connect.setToolTip("Connect / Disconnect (Enter / Ctrl+Shift+D)")
         self.btn_connect.clicked.connect(self.toggle_connection)
 
+        sb_l.addWidget(self.conn_spinner)
         sb_l.addWidget(self.btn_test_status, 1)
         sb_l.addWidget(self.lbl_rot_badge)
         sb_l.addWidget(self.lbl_speed)
@@ -295,8 +356,8 @@ class MainWindow(QMainWindow):
 
     def _build_add_menu(self) -> QMenu:
         menu = QMenu(self)
-        menu.addAction(self._t("menu_import_clipboard"), self.import_from_clipboard)
-        menu.addAction(self._t("menu_import_qr"), self.import_from_qr_image)
+        menu.addAction(get_icon("copy", "#34d399"), f"{self._t('menu_import_clipboard')}\tCtrl+V", self.import_from_clipboard)
+        menu.addAction(get_icon("qr", "#34d399"), self._t("menu_import_qr"), self.import_from_qr_image)
         menu.addSeparator()
         for proto in (
             ProtocolType.VMESS,
@@ -325,19 +386,49 @@ class MainWindow(QMainWindow):
 
     def _build_tools_menu(self) -> QMenu:
         menu = QMenu(self)
-        menu.addAction(self._t("menu_update_subs"), self.update_all_subs)
-        menu.addAction(self._t("menu_ping_all"), self.tcping_all_servers)
-        menu.addAction(self._t("menu_real_ping_all"), self.realping_all_servers)
-        menu.addAction(self._t("menu_sort_results"), self.sort_by_results)
-        menu.addAction(self._t("menu_speed_test"), self.open_speed_test_dialog)
+        menu.addAction(get_icon("sub", "#34d399"), f"{self._t('menu_update_subs')}\tCtrl+U", self.update_all_subs)
+        menu.addAction(get_icon("ping", "#38bdf8"), f"TCP Ping Selected / All\tCtrl+P", self.tcping_selected_or_all)
+        menu.addAction(get_icon("speed", "#34d399"), f"Real Delay Selected / All\tCtrl+R", self.realping_selected_or_all)
+        menu.addAction(get_icon("sort", "#a78bfa"), f"{self._t('menu_sort_results')}\tCtrl+S", self.sort_by_results)
+        menu.addAction(get_icon("speed", "#fbbf24"), f"{self._t('menu_speed_test')}\tCtrl+T", self.open_speed_test_dialog)
         menu.addSeparator()
-        menu.addAction(self._t("menu_del_dup"), self.remove_duplicates)
-        menu.addAction(self._t("menu_del_invalid"), self.remove_invalid)
-        menu.addAction(self._t("menu_del_all"), self.remove_all_servers)
+        menu.addAction(get_icon("trash", "#f87171"), self._t("menu_del_dup"), self.remove_duplicates)
+        menu.addAction(get_icon("trash", "#f87171"), self._t("menu_del_invalid"), self.remove_invalid)
+        menu.addAction(get_icon("trash", "#ef4444"), self._t("menu_del_all"), self.remove_all_servers)
         menu.addSeparator()
-        menu.addAction(self._t("menu_export_all"), self.export_all_to_clipboard)
-        menu.addAction(self._t("menu_restart_service"), self.restart_connection)
+        menu.addAction(get_icon("copy", "#34d399"), f"Export Selected / All\tCtrl+C", self.export_selected_or_all)
+        menu.addAction(get_icon("refresh", "#fbbf24"), f"{self._t('menu_restart_service')}\tCtrl+Shift+R", self.restart_connection)
         return menu
+
+    def _setup_shortcuts(self) -> None:
+        bindings = [
+            ("Ctrl+A", self.select_all_servers),
+            ("Ctrl+R", self.realping_selected_or_all),
+            ("Ctrl+P", self.tcping_selected_or_all),
+            ("Ctrl+V", self.import_from_clipboard),
+            ("Ctrl+C", self.export_selected_or_all),
+            ("Ctrl+E", self.edit_selected_server),
+            ("F2", self.edit_selected_server),
+            ("Ctrl+D", self.duplicate_selected_servers),
+            ("Delete", self.delete_selected_servers),
+            ("Ctrl+Return", self.connect_selected),
+            ("Ctrl+Shift+D", self.disconnect_core),
+            ("Ctrl+Shift+R", self.restart_connection),
+            ("Ctrl+U", self.update_all_subs),
+            ("Ctrl+S", self.sort_by_results),
+            ("Ctrl+F", lambda: (self.ed_search.setFocus(), self.ed_search.selectAll())),
+            ("Ctrl+Q", self.share_selected_server),
+            ("Ctrl+T", self.open_speed_test_dialog),
+            ("Ctrl+G", self.open_global_fragment_dialog),
+            ("Ctrl+L", self.open_logcat_dialog),
+            ("Ctrl+,", self.open_settings_dialog),
+            ("F5", self.refresh_server_list),
+        ]
+        self._shortcuts: list[QShortcut] = []
+        for seq, handler in bindings:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(handler)
+            self._shortcuts.append(sc)
 
     # ---- Theme & Language ----
 
@@ -351,34 +442,18 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(self._t("app_title"))
         self.chk_ads_block.setText(self._t("nav_ads_block"))
         self.chk_malicious_block.setText(self._t("nav_malicious_block"))
-        for key, btn in self._nav_buttons:
-            btn.setText(self._t(key))
-        self.btn_add.setText(self._t("btn_add"))
+        color = self._icon_color()
+        for key, ico_name, btn in self._nav_buttons:
+            btn.setIcon(get_icon(ico_name, color, 16))
+            btn.setText(f" {self._t(key)}")
+            btn.setToolTip(self._t(key))
         self.ed_search.setPlaceholderText(self._t("search_placeholder"))
-        self.btn_filter.setText(self._t("btn_filter"))
-        self.btn_fragment.setText(self._t("btn_fragment"))
-        self.btn_tools.setText(self._t("btn_tools"))
         self._update_connection_ui()
 
     # ---- Helpers ----
 
-    def _run_worker(self, fn, on_ok=None, on_err=None) -> FunctionWorker:
-        w = FunctionWorker(fn)
-        self._active_workers.append(w)
-
-        def _cleanup() -> None:
-            if w in self._active_workers:
-                self._active_workers.remove(w)
-
-        if on_ok:
-            w.finished_result.connect(on_ok)
-        if on_err:
-            w.failed.connect(on_err)
-        w.finished.connect(_cleanup)
-        w.start()
-        return w
-
     def refresh_tabs(self) -> None:
+        prev_data = self._active_sub_filter
         self.sub_tabs.blockSignals(True)
         while self.sub_tabs.count() > 0:
             self.sub_tabs.removeTab(0)
@@ -386,11 +461,16 @@ class MainWindow(QMainWindow):
         self.sub_tabs.setTabData(0, None)
         self.sub_tabs.addTab(self._t("tab_default"))
         self.sub_tabs.setTabData(1, "")
+        restore_idx = 0
         for sub in self.storage.subscriptions:
             idx = self.sub_tabs.addTab(sub.remarks)
             self.sub_tabs.setTabData(idx, sub.id)
-        self.sub_tabs.setCurrentIndex(0)
-        self._active_sub_filter = None
+            if sub.id == prev_data:
+                restore_idx = idx
+        if prev_data == "":
+            restore_idx = 1
+        self.sub_tabs.setCurrentIndex(restore_idx)
+        self._active_sub_filter = self.sub_tabs.tabData(restore_idx)
         self.sub_tabs.blockSignals(False)
 
     def _on_sub_tab_changed(self, idx: int) -> None:
@@ -409,23 +489,22 @@ class MainWindow(QMainWindow):
         rot = self.storage.settings.rotating
         self.lbl_rot_badge.setText("🔄 Rotating ON" if rot.enabled else "")
 
+    def select_all_servers(self) -> None:
+        self.server_table.selectAll()
+
     def _on_server_selected(self, server_id: str) -> None:
         self.storage.set_selected_server(server_id)
-
-    def _on_reorder(self, from_idx: int, to_idx: int) -> None:
-        self.storage.reorder_server(from_idx, to_idx)
-        self.refresh_server_list()
 
     def _on_ads_toggled(self, checked: bool) -> None:
         self.storage.routing.ads_block_enabled = checked
         self.storage.save_routing()
-        if self.core.is_running:
+        if self._conn_state == ConnState.CONNECTED:
             self.restart_connection()
 
     def _on_malicious_toggled(self, checked: bool) -> None:
         self.storage.routing.malicious_block_enabled = checked
         self.storage.save_routing()
-        if self.core.is_running:
+        if self._conn_state == ConnState.CONNECTED:
             self.restart_connection()
 
     def _on_mode_changed(self) -> None:
@@ -440,13 +519,20 @@ class MainWindow(QMainWindow):
             self.cb_mode.blockSignals(True)
             self.cb_mode.setCurrentIndex(idx)
             self.cb_mode.blockSignals(False)
-        if self.core.is_running:
+        if self._conn_state == ConnState.CONNECTED:
             self.restart_connection()
 
-    # ---- Connection Lifecycle ----
+    # ---- Non-Blocking Async Connection Lifecycle ----
+
+    def _check_core_health(self) -> None:
+        if self._conn_state == ConnState.CONNECTED and not self.core.is_running:
+            self.core.emit_log("Watchdog: core process exited unexpectedly; cleaning up proxy.")
+            self.disconnect_core()
 
     def toggle_connection(self) -> None:
-        if self.core.is_running:
+        if self._conn_state in (ConnState.CONNECTING, ConnState.DISCONNECTING):
+            return
+        if self._conn_state == ConnState.CONNECTED or self.core.is_running:
             self.disconnect_core()
         else:
             self.connect_selected()
@@ -462,73 +548,157 @@ class MainWindow(QMainWindow):
         srv = self.storage.get_server(server_id)
         if not srv:
             return
+        if self._conn_state in (ConnState.CONNECTING, ConnState.DISCONNECTING):
+            return
         self.storage.set_selected_server(srv.id)
-        self.disconnect_core()
-        try:
+        self._conn_state = ConnState.CONNECTING
+        self._update_connection_ui()
+        self.loading_banner.show_loading(f"Connecting to {srv.remarks}...")
+
+        mode = self.storage.settings.connection_mode
+        http_p = self.storage.settings.http_port
+        socks_p = self.storage.settings.socks_port
+
+        def _do_connect() -> ServerProfile:
+            # Safely tear down any previous connection first
+            for step in (self.rotator.stop, self.tun_mgr.stop, self.sys_proxy.disable, self.core.stop):
+                try:
+                    step()
+                except Exception:
+                    pass
             self.core.start(srv)
-            mode = self.storage.settings.connection_mode
-            if mode == ConnectionMode.SYSTEM_PROXY.value:
-                self.sys_proxy.enable("127.0.0.1", self.storage.settings.http_port, "127.0.0.1", self.storage.settings.socks_port)
-            elif mode == ConnectionMode.TUN_VPN.value:
-                self.tun_mgr.start(self.storage.settings.socks_port, srv.address)
-            if self.storage.settings.rotating.enabled:
-                self.rotator.start()
-        except Exception as exc:
-            self.core.stop()
-            self.sys_proxy.disable()
-            self.tun_mgr.stop()
-            QMessageBox.warning(self, "Connection Failed", str(exc))
+            try:
+                if mode == ConnectionMode.SYSTEM_PROXY.value:
+                    self.sys_proxy.enable("127.0.0.1", http_p, "127.0.0.1", socks_p)
+                elif mode == ConnectionMode.TUN_VPN.value:
+                    self.tun_mgr.start(socks_p, srv.address)
+            except Exception:
+                self.core.stop()
+                self.sys_proxy.disable()
+                self.tun_mgr.stop()
+                raise
+            return srv
+
+        self.run_bg(
+            _do_connect,
+            on_ok=self._on_connect_ok,
+            on_err=self._on_connect_err,
+        )
+
+    def _on_connect_ok(self, srv: ServerProfile) -> None:
+        self._conn_state = ConnState.CONNECTED
+        self.loading_banner.hide_loading()
+        if self.storage.settings.rotating.enabled:
+            self.rotator.start()
         self._update_connection_ui()
         self.refresh_server_list()
 
-    def disconnect_core(self) -> None:
-        self.rotator.stop()
-        self.tun_mgr.stop()
-        self.sys_proxy.disable()
-        self.core.stop()
+    def _on_connect_err(self, err: str) -> None:
+        self._conn_state = ConnState.DISCONNECTED
+        self.loading_banner.hide_loading()
         self._update_connection_ui()
         self.refresh_server_list()
+        QMessageBox.warning(self, "Connection Failed", err)
+
+    def disconnect_core(self, *, sync: bool = False) -> None:
+        if sync:
+            for step in (self.rotator.stop, self.tun_mgr.stop, self.sys_proxy.disable, self.core.stop):
+                try:
+                    step()
+                except Exception:
+                    pass
+            self._conn_state = ConnState.DISCONNECTED
+            self.loading_banner.hide_loading()
+            self._update_connection_ui()
+            self.refresh_server_list()
+            return
+
+        if self._conn_state == ConnState.DISCONNECTING:
+            return
+        self._conn_state = ConnState.DISCONNECTING
+        self._update_connection_ui()
+        self.loading_banner.show_loading("Disconnecting & restoring system proxy...")
+
+        def _do_disconnect() -> None:
+            for step in (self.rotator.stop, self.tun_mgr.stop, self.sys_proxy.disable, self.core.stop):
+                try:
+                    step()
+                except Exception:
+                    pass
+
+        def _after_disconnect(_res=None) -> None:
+            self._conn_state = ConnState.DISCONNECTED
+            self.loading_banner.hide_loading()
+            self._update_connection_ui()
+            self.refresh_server_list()
+            if self._pending_reconnect_id:
+                sid = self._pending_reconnect_id
+                self._pending_reconnect_id = ""
+                self.connect_server_by_id(sid)
+
+        self.run_bg(_do_disconnect, on_ok=_after_disconnect, on_err=lambda _e: _after_disconnect())
 
     def restart_connection(self) -> None:
-        if self.core.is_running and self.core.current_profile:
-            sid = self.core.current_profile.id
+        if self.core.current_profile:
+            self._pending_reconnect_id = self.core.current_profile.id
             self.disconnect_core()
-            self.connect_server_by_id(sid)
 
     def _on_rotate_server(self, srv: ServerProfile) -> None:
-        if self.core.is_running:
-            self.connect_server_by_id(srv.id)
+        if self._conn_state == ConnState.CONNECTED:
+            self._pending_reconnect_id = srv.id
+            self.disconnect_core()
 
     def _update_connection_ui(self) -> None:
-        running = self.core.is_running
-        self.btn_connect.setProperty("connected", "true" if running else "false")
+        state = self._conn_state
+        is_conn = state == ConnState.CONNECTED
+        is_busy = state in (ConnState.CONNECTING, ConnState.DISCONNECTING)
+
+        self.btn_connect.setEnabled(not is_busy)
+        self.btn_connect.setProperty("connected", "true" if is_conn else "false")
         self.btn_connect.style().unpolish(self.btn_connect)
         self.btn_connect.style().polish(self.btn_connect)
-        if running and self.core.current_profile:
-            self.btn_connect.setText(self._t("btn_disconnect"))
+
+        if is_busy:
+            self.conn_spinner.start()
+            lbl = self._t("status_connecting") if state == ConnState.CONNECTING else "Disconnecting..."
+            self.btn_connect.setText(f" {lbl}")
+            self.btn_test_status.setText(lbl)
+        elif is_conn and self.core.current_profile:
+            self.conn_spinner.stop()
+            self.btn_connect.setIcon(get_icon("disconnect", "#ffffff", 16))
+            self.btn_connect.setText(f" {self._t('btn_disconnect')}")
             self.btn_test_status.setText(f"{self._t('status_connected')} ({self.core.current_profile.remarks})")
             if self.tray:
                 self.tray.update_state(True, self.core.current_profile.remarks)
         else:
-            self.btn_connect.setText(self._t("btn_connect"))
+            self.conn_spinner.stop()
+            self.btn_connect.setIcon(get_icon("connect", "#042f2e", 16))
+            self.btn_connect.setText(f" {self._t('btn_connect')}")
             self.btn_test_status.setText(self._t("status_disconnected"))
             self.lbl_speed.setText("↑ 0 B/s  ↓ 0 B/s")
             if self.tray:
                 self.tray.update_state(False)
 
     def _on_stats_ui(self, st: TrafficStats) -> None:
-        self.lbl_speed.setText(f"↑ {format_speed(st.proxy_up_bps)}  ↓ {format_speed(st.proxy_down_bps)}")
+        if self._conn_state == ConnState.CONNECTED:
+            self.lbl_speed.setText(f"↑ {format_speed(st.proxy_up_bps)}  ↓ {format_speed(st.proxy_down_bps)}")
 
     def test_active_connection(self) -> None:
-        if not self.core.is_running:
+        if self._conn_state != ConnState.CONNECTED:
             return
         self.btn_test_status.setText(self._t("status_testing"))
+        self.conn_spinner.start()
         port = self.storage.settings.http_port
-        self._run_worker(
-            lambda: test_http_delay(port),
-            on_ok=lambda ms: self.btn_test_status.setText(
-                f"Connected — Real Delay: {ms} ms" if ms > 0 else "Connected — Delay test failed"
+        self.run_bg(
+            test_http_delay,
+            port,
+            on_ok=lambda ms: (
+                self.conn_spinner.stop(),
+                self.btn_test_status.setText(
+                    f"Connected — Real Delay: {ms} ms" if ms > 0 else "Connected — Delay test failed"
+                ),
             ),
+            on_err=lambda _e: (self.conn_spinner.stop(), self.btn_test_status.setText("Connected — Delay test failed")),
         )
 
     # ---- Import / Export / CRUD ----
@@ -586,6 +756,7 @@ class MainWindow(QMainWindow):
         url, ok = QInputDialog.getText(self, "Import Custom JSON URL", "Enter URL to Xray JSON config:")
         if not ok or not url.strip():
             return
+        self.loading_banner.show_loading("Fetching custom JSON config...")
 
         def _fetch() -> ServerProfile:
             r = requests.get(url.strip(), timeout=15)
@@ -593,10 +764,10 @@ class MainWindow(QMainWindow):
             json.loads(r.text)
             return ServerProfile(protocol=ProtocolType.CUSTOM.value, remarks=url.strip().rsplit("/", 1)[-1], raw_json=r.text)
 
-        self._run_worker(
+        self.run_bg(
             _fetch,
-            on_ok=lambda prof: (self.storage.add_server(prof, select=True), self.refresh_server_list()),
-            on_err=lambda e: QMessageBox.warning(self, "Fetch Failed", e),
+            on_ok=lambda prof: (self.loading_banner.hide_loading(), self.storage.add_server(prof, select=True), self.refresh_server_list()),
+            on_err=lambda e: (self.loading_banner.hide_loading(), QMessageBox.warning(self, "Fetch Failed", e)),
         )
 
     def open_server_editor(self, profile: ServerProfile | None = None, *, protocol: ProtocolType | None = None) -> None:
@@ -608,31 +779,58 @@ class MainWindow(QMainWindow):
                 self.storage.update_server(dlg.profile)
             self.refresh_server_list()
 
+    def edit_selected_server(self) -> None:
+        sid = self.server_table.current_server_id()
+        if sid:
+            self.edit_server_by_id(sid)
+
     def edit_server_by_id(self, server_id: str) -> None:
         srv = self.storage.get_server(server_id)
         if srv:
             self.open_server_editor(srv)
+
+    def share_selected_server(self) -> None:
+        sid = self.server_table.current_server_id()
+        if sid:
+            self.share_server_by_id(sid)
 
     def share_server_by_id(self, server_id: str) -> None:
         srv = self.storage.get_server(server_id)
         if srv:
             QRShareDialog(srv.remarks, export_uri(srv), self).exec()
 
-    def duplicate_server_by_id(self, server_id: str) -> None:
-        srv = self.storage.get_server(server_id)
-        if srv:
-            dup = copy.deepcopy(srv)
-            dup.id = new_id()
-            dup.remarks = f"{srv.remarks} (Copy)"
-            self.storage.add_server(dup)
+    def duplicate_selected_servers(self) -> None:
+        sids = self.server_table.selected_server_ids()
+        if sids:
+            self.duplicate_servers_by_ids(sids)
+
+    def duplicate_servers_by_ids(self, server_ids: list[str]) -> None:
+        added = 0
+        for sid in server_ids:
+            srv = self.storage.get_server(sid)
+            if srv:
+                dup = copy.deepcopy(srv)
+                dup.id = new_id()
+                dup.remarks = f"{srv.remarks} (Copy)"
+                self.storage.add_server(dup)
+                added += 1
+        if added:
             self.refresh_server_list()
 
-    def delete_server_by_id(self, server_id: str) -> None:
+    def delete_selected_servers(self) -> None:
+        sids = self.server_table.selected_server_ids()
+        if sids:
+            self.delete_servers_by_ids(sids)
+
+    def delete_servers_by_ids(self, server_ids: list[str]) -> None:
+        if not server_ids:
+            return
         if self.storage.settings.confirm_remove:
-            ans = QMessageBox.question(self, "Delete Server", "Remove this server configuration?")
+            ans = QMessageBox.question(self, "Delete Server", f"Remove {len(server_ids)} selected server configuration(s)?")
             if ans != QMessageBox.StandardButton.Yes:
                 return
-        self.storage.delete_server(server_id)
+        for sid in server_ids:
+            self.storage.delete_server(sid)
         self.refresh_server_list()
 
     def fragment_override_by_id(self, server_id: str) -> None:
@@ -647,53 +845,79 @@ class MainWindow(QMainWindow):
             self.storage.update_server(srv)
             self.refresh_server_list()
 
-    # ---- Testing & Bulk Actions ----
+    # ---- Testing & Bulk Actions (Multi-Select Aware + Animated) ----
 
-    def tcping_server_by_id(self, server_id: str) -> None:
-        srv = self.storage.get_server(server_id)
-        if not srv:
+    def _target_servers_for_action(self, server_ids: list[str] | None = None) -> list[ServerProfile]:
+        ids = server_ids if server_ids else (self.server_table.selected_server_ids() or self.server_table.visible_server_ids())
+        return [s for sid in ids if (s := self.storage.get_server(sid)) is not None]
+
+    def tcping_selected_or_all(self) -> None:
+        self.tcping_servers_by_ids(self.server_table.selected_server_ids() or self.server_table.visible_server_ids())
+
+    def tcping_servers_by_ids(self, server_ids: list[str]) -> None:
+        targets = self._target_servers_for_action(server_ids)
+        if not targets:
             return
-        self._run_worker(
-            lambda: tcping(srv.address, srv.port),
-            on_ok=lambda ms: (setattr(srv, "latency_ms", ms), self.storage.save_servers(), self.refresh_server_list()),
+        self._ping_cancel.clear()
+        self.loading_banner.show_loading(f"TCP Pinging {len(targets)} server(s)...", cancel_cb=self._ping_cancel.set)
+
+        def _work(progress_cb=None):
+            done_count = 0
+            total = len(targets)
+
+            def _cb(_srv, _ms):
+                nonlocal done_count
+                done_count += 1
+                if progress_cb:
+                    progress_cb(int((done_count / max(1, total)) * 100), f"TCP Ping: {done_count}/{total}")
+
+            return batch_tcping(targets, cancel_event=self._ping_cancel, progress_cb=_cb)
+
+        self.run_bg(
+            _work,
+            pass_progress=True,
+            cancel_event=self._ping_cancel,
+            on_progress=lambda _p, m: self.loading_banner.update_text(m),
+            on_ok=lambda _res: (self.loading_banner.hide_loading(), self.storage.save_servers(), self.refresh_server_list()),
+            on_err=lambda _e: self.loading_banner.hide_loading(),
         )
 
-    def realping_server_by_id(self, server_id: str) -> None:
-        srv = self.storage.get_server(server_id)
+    def realping_selected_or_all(self) -> None:
+        self.realping_servers_by_ids(self.server_table.selected_server_ids() or self.server_table.visible_server_ids())
+
+    def realping_servers_by_ids(self, server_ids: list[str]) -> None:
         xray = self.core.get_xray_binary()
-        if not srv:
-            return
         if not xray:
             QMessageBox.warning(self, "Xray Missing", "Download Mahsa Xray-core first via 'Update GFW Params & Core'.")
             return
-        self._run_worker(
-            lambda: real_ping_profile(self.storage, xray, srv),
-            on_ok=lambda ms: (setattr(srv, "latency_ms", ms), self.storage.save_servers(), self.refresh_server_list()),
-        )
-
-    def tcping_all_servers(self) -> None:
-        servers = list(self.storage.servers)
-        self._run_worker(
-            lambda: batch_tcping(servers),
-            on_ok=lambda _res: (self.storage.save_servers(), self.refresh_server_list()),
-        )
-
-    def realping_all_servers(self) -> None:
-        xray = self.core.get_xray_binary()
-        if not xray:
-            QMessageBox.warning(self, "Xray Missing", "Download Mahsa Xray-core first via 'Update GFW Params & Core'.")
+        targets = self._target_servers_for_action(server_ids)
+        if not targets:
             return
-        servers = list(self.storage.servers)
+        self._ping_cancel.clear()
+        self.loading_banner.show_loading(f"Real Delay testing {len(targets)} server(s)...", cancel_cb=self._ping_cancel.set)
 
-        def _work() -> None:
-            for srv in servers:
+        def _work(progress_cb=None):
+            total = len(targets)
+            for idx, srv in enumerate(targets, start=1):
+                if self._ping_cancel.is_set():
+                    break
                 srv.latency_ms = real_ping_profile(self.storage, xray, srv)
+                if progress_cb:
+                    progress_cb(int((idx / max(1, total)) * 100), f"Real Delay ({idx}/{total}): {srv.remarks} -> {srv.latency_ms} ms")
 
-        self._run_worker(_work, on_ok=lambda _: (self.storage.save_servers(), self.refresh_server_list()))
+        self.run_bg(
+            _work,
+            pass_progress=True,
+            cancel_event=self._ping_cancel,
+            on_progress=lambda _p, m: (self.loading_banner.update_text(m), self.refresh_server_list()),
+            on_ok=lambda _: (self.loading_banner.hide_loading(), self.storage.save_servers(), self.refresh_server_list()),
+            on_err=lambda _e: self.loading_banner.hide_loading(),
+        )
 
     def sort_by_results(self) -> None:
         self.storage.sort_servers_by_latency()
         self.refresh_server_list()
+        self.server_table.sortItems(4, Qt.SortOrder.AscendingOrder)
 
     def remove_duplicates(self) -> None:
         n = self.storage.delete_duplicate_servers()
@@ -713,20 +937,26 @@ class MainWindow(QMainWindow):
         self.storage.delete_all_servers(subscription_id=self._active_sub_filter)
         self.refresh_server_list()
 
-    def export_all_to_clipboard(self) -> None:
-        txt = export_batch(self.storage.servers)
+    def export_selected_or_all(self) -> None:
+        targets = self._target_servers_for_action()
+        txt = export_batch(targets)
         QApplication.clipboard().setText(txt)
-        QMessageBox.information(self, "Exported", "Exported all non-custom server URIs to clipboard.")
+        QMessageBox.information(self, "Exported", f"Exported {len(targets)} server URI(s) to clipboard.")
 
     def update_all_subs(self) -> None:
         proxy_p = self.storage.settings.http_port if self.core.is_running else None
-        self._run_worker(
-            lambda: update_all_subscriptions(self.storage, http_proxy_port=proxy_p),
+        self.loading_banner.show_loading("Updating all subscriptions...")
+        self.run_bg(
+            update_all_subscriptions,
+            self.storage,
+            http_proxy_port=proxy_p,
             on_ok=lambda res: (
+                self.loading_banner.hide_loading(),
                 self.refresh_tabs(),
                 self.refresh_server_list(),
                 QMessageBox.information(self, "Subscriptions Updated", str(res) or "No enabled subscriptions."),
             ),
+            on_err=lambda e: (self.loading_banner.hide_loading(), QMessageBox.warning(self, "Update Error", e)),
         )
 
     # ---- Feature Dialog Openers ----
@@ -736,7 +966,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.storage.settings.fragment = dlg.result_settings
             self.storage.save_settings()
-            if self.core.is_running:
+            if self._conn_state == ConnState.CONNECTED:
                 self.restart_connection()
 
     def open_filter_dialog(self) -> None:
@@ -754,9 +984,12 @@ class MainWindow(QMainWindow):
             http_proxy_port=proxy_p,
             parent=self,
         )
-        dlg.exec()
-        self.refresh_tabs()
-        self.refresh_server_list()
+        # Live update main window immediately while dialog is still open!
+        dlg.configs_updated.connect(lambda _n: (self.refresh_tabs(), self.refresh_server_list()))
+        self._free_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def open_warp_dialog(self, mode: str = "add") -> None:
         proxy_p = self.storage.settings.http_port if self.core.is_running else None
@@ -770,7 +1003,8 @@ class MainWindow(QMainWindow):
                 self.refresh_server_list()
 
     def open_masque_dialog(self) -> None:
-        dlg = MasqueDialog(self)
+        proxy_p = self.storage.settings.http_port if self.core.is_running else None
+        dlg = MasqueDialog(http_proxy_port=proxy_p, parent=self)
         if dlg.exec() and dlg.result_server:
             self.storage.add_server(dlg.result_server, select=True)
             self.refresh_server_list()
@@ -842,7 +1076,7 @@ class MainWindow(QMainWindow):
             self.chk_malicious_block.setChecked(self.storage.routing.malicious_block_enabled)
             self.chk_ads_block.blockSignals(False)
             self.chk_malicious_block.blockSignals(False)
-            if self.core.is_running:
+            if self._conn_state == ConnState.CONNECTED:
                 self.restart_connection()
 
     def open_geo_assets_dialog(self) -> None:
@@ -863,7 +1097,7 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self.storage, self)
         if dlg.exec():
             self.apply_theme_and_language()
-            if self.core.is_running:
+            if self._conn_state == ConnState.CONNECTED:
                 self.restart_connection()
 
     def open_logcat_dialog(self) -> None:
@@ -884,7 +1118,9 @@ class MainWindow(QMainWindow):
 
     def quit_app(self) -> None:
         self._force_quit = True
-        self.disconnect_core()
+        self._watchdog.stop()
+        self.detach_all_workers()
+        self.disconnect_core(sync=True)
         if self.tray:
             self.tray.hide()
         QApplication.quit()
@@ -894,5 +1130,7 @@ class MainWindow(QMainWindow):
             self.hide()
             event.ignore()
             return
-        self.disconnect_core()
+        self._watchdog.stop()
+        self.detach_all_workers()
+        self.disconnect_core(sync=True)
         event.accept()

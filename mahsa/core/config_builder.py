@@ -12,6 +12,7 @@ from typing import Any
 from mahsa.constants import (
     DEFAULT_API_PORT,
     FragmentMode,
+    PRIVATE_CIDRS,
     ProtocolType,
     RoutingMode,
     TAG_API,
@@ -239,7 +240,7 @@ def build_proxy_outbound(
     elif proto in (ProtocolType.VLESS, ProtocolType.MVLESS):
         outbound = {
             "tag": tag,
-            "protocol": "vless",
+            "protocol": "mvless" if proto == ProtocolType.MVLESS else "vless",
             "settings": {
                 "vnext": [
                     {
@@ -318,31 +319,158 @@ def build_proxy_outbound(
             wnoisedelay=p.wnoisedelay,
             wpayloadsize=p.wpayloadsize,
         )
+    elif proto == ProtocolType.MASQUE:
+        priv_pem = p.user_id.strip()
+        if "BEGIN" not in priv_pem:
+            from mahsa.services.warp_service import generate_masque_p256_keypair
+
+            priv_pem, _ = generate_masque_p256_keypair()
+        raw_tr = str(p.extra.get("transport", "h3")).lower()
+        tr_mode = "h2" if raw_tr in ("h2", "http2") else "h3"
+        host = f"[{p.address}]" if ":" in p.address and not p.address.startswith("[") else p.address
+        masque_settings: dict[str, Any] = {
+            "endpoint": f"{host}:{int(p.port or 443)}",
+            "privateKey": priv_pem,
+            "transport": tr_mode,
+            "address": [a.strip() for a in (p.local_address or "172.16.0.2/32").split(",") if a.strip()],
+            "mtu": int(p.mtu or 1280),
+        }
+        if p.extra.get("dns"):
+            masque_settings["remoteDNS"] = [d.strip() for d in str(p.extra["dns"]).split(",") if d.strip()]
+        if p.keepalive:
+            masque_settings["keepAlivePeriod"] = int(p.keepalive)
+        if p.wnoise:
+            masque_settings["wnoise"] = p.wnoise
+        if p.wnoisecount:
+            masque_settings["wnoisecount"] = p.wnoisecount
+        if p.wnoisedelay:
+            masque_settings["wnoisedelay"] = p.wnoisedelay
+        if p.wpayloadsize:
+            masque_settings["wpayloadsize"] = p.wpayloadsize
+        if p.extra.get("pin_sha256"):
+            masque_settings["pinnedPeerPublicKeySha256"] = [str(p.extra["pin_sha256"]).strip()]
+        outbound = {
+            "tag": tag,
+            "protocol": "masque",
+            "settings": masque_settings,
+        }
+    elif proto == ProtocolType.HYSTERIA2:
+        hy_stream: dict[str, Any] = {
+            "network": "hysteria",
+            "hysteriaSettings": {
+                "version": 2,
+                "auth": p.password,
+            },
+            "security": "tls",
+            "tlsSettings": {
+                "serverName": p.sni or p.address,
+                "alpn": ["h3"],
+                "allowInsecure": bool(p.allow_insecure or settings.allow_insecure),
+            },
+        }
+        outbound = {
+            "tag": tag,
+            "protocol": "hysteria",
+            "settings": {
+                "version": 2,
+                "address": p.address,
+                "port": int(p.port or 443),
+            },
+            "streamSettings": hy_stream,
+        }
+    elif proto == ProtocolType.DNSTT:
+        dns_ip = str(p.extra.get("dns_ip") or p.address or "8.8.8.8")
+        dns_port = str(p.extra.get("dns_port") or p.port or 53)
+        dns_domain = str(p.extra.get("dns_domain") or p.sni or "t.example.com")
+        dns_pub = str(p.extra.get("dns_pubkey") or p.public_key or "")
+        vless_uid = str(p.extra.get("vless_uuid") or p.user_id or "")
+        dnstt_stream = {
+            "network": "dnstt",
+            "dnsttSettings": {
+                "serverPublicKey": dns_pub,
+                "serverAddress": f"{dns_ip}:{dns_port}",
+            },
+        }
+        if vless_uid:
+            outbound = {
+                "tag": tag,
+                "protocol": "vless",
+                "settings": {"vnext": [{"address": dns_domain, "port": 443, "users": [{"id": vless_uid, "encryption": "none"}]}]},
+                "streamSettings": dnstt_stream,
+            }
+        else:
+            srv_entry: dict[str, Any] = {"address": dns_domain, "port": 1080}
+            if p.extra.get("socks_user") or p.extra.get("socks_pass"):
+                srv_entry["users"] = [{"user": str(p.extra.get("socks_user", "")), "pass": str(p.extra.get("socks_pass", ""))}]
+            outbound = {
+                "tag": tag,
+                "protocol": "socks",
+                "settings": {"servers": [srv_entry]},
+                "streamSettings": dnstt_stream,
+            }
     else:
         raise ValueError(f"Protocol {proto.value} is not an Xray-native outbound.")
 
-    # Apply Mux settings (not valid for WireGuard or XTLS Vision flow)
-    if frag.mux_enabled and proto != ProtocolType.WIREGUARD and not p.flow:
+    # Apply Mux settings (not valid for WireGuard, MASQUE, Hysteria2, DNSTT, or XTLS Vision flow)
+    no_mux = {ProtocolType.WIREGUARD, ProtocolType.MASQUE, ProtocolType.HYSTERIA2, ProtocolType.DNSTT}
+    if frag.mux_enabled and proto not in no_mux and not p.flow:
         outbound["mux"] = {
             "enabled": True,
             "concurrency": max(1, int(frag.mux_concurrency)),
             "xudpConcurrency": max(1, int(frag.xudp_concurrency)),
             "xudpProxyUDP443": frag.xudp_proxy_udp443 or "reject",
         }
-    elif proto != ProtocolType.WIREGUARD:
+    elif proto not in no_mux:
         outbound["mux"] = {"enabled": False}
 
     return outbound
 
 
-def _split_rule_entries(entries: list[str]) -> tuple[list[str], list[str]]:
+def _geo_availability(assets_dir: Path | None) -> tuple[bool, bool, bool, bool]:
+    """Return (has_geoip, has_geosite, has_c4u_ip, has_c4u_site)."""
+    if assets_dir is None:
+        return True, True, False, False
+    return (
+        (assets_dir / "geoip.dat").is_file(),
+        (assets_dir / "geosite.dat").is_file(),
+        (assets_dir / "geoip_c4u.dat").is_file(),
+        (assets_dir / "geosite_c4u.dat").is_file(),
+    )
+
+
+def _split_rule_entries(
+    entries: list[str],
+    *,
+    has_geoip: bool = True,
+    has_geosite: bool = True,
+    has_c4u_ip: bool = False,
+    has_c4u_site: bool = False,
+) -> tuple[list[str], list[str]]:
     domains: list[str] = []
     ips: list[str] = []
     for raw in entries:
         item = raw.strip().rstrip(",")
         if not item or item.startswith("#"):
             continue
-        if item.startswith(("geoip:", "ext:geoip")) or _looks_like_ip_or_cidr(item):
+        if item.startswith("ext:geosite_c4u.dat:"):
+            if has_c4u_site:
+                domains.append(item)
+            continue
+        if item.startswith("ext:geoip_c4u.dat:"):
+            if has_c4u_ip:
+                ips.append(item)
+            continue
+        if item.startswith("geosite:"):
+            if has_geosite:
+                domains.append(item)
+            continue
+        if item.startswith("geoip:"):
+            if has_geoip:
+                ips.append(item)
+            elif item == "geoip:private":
+                ips.extend(PRIVATE_CIDRS)
+            continue
+        if _looks_like_ip_or_cidr(item):
             ips.append(item)
         else:
             domains.append(item)
@@ -372,16 +500,18 @@ def _build_routing_rules(
     if settings.local_dns_enabled:
         rules.append({"type": "field", "inboundTag": ["dns-in"], "outboundTag": TAG_DNS})
 
-    has_c4u = bool(assets_dir and (assets_dir / "geosite_c4u.dat").exists())
+    has_geoip, has_geosite, has_c4u_ip, has_c4u_site = _geo_availability(assets_dir)
 
     # Ads Block toggle
     if routing.ads_block_enabled:
-        ad_domain = "ext:geosite_c4u.dat:category-ads-all" if has_c4u else "geosite:category-ads-all"
-        rules.append({"type": "field", "domain": [ad_domain], "outboundTag": TAG_BLOCK})
+        if has_c4u_site:
+            rules.append({"type": "field", "domain": ["ext:geosite_c4u.dat:category-ads-all"], "outboundTag": TAG_BLOCK})
+        elif has_geosite:
+            rules.append({"type": "field", "domain": ["geosite:category-ads-all"], "outboundTag": TAG_BLOCK})
 
     # Malicious Block toggle
     if routing.malicious_block_enabled:
-        if has_c4u:
+        if has_c4u_site:
             rules.append(
                 {
                     "type": "field",
@@ -393,27 +523,10 @@ def _build_routing_rules(
                     "outboundTag": TAG_BLOCK,
                 }
             )
-            rules.append(
-                {
-                    "type": "field",
-                    "ip": [
-                        "ext:geoip_c4u.dat:malware",
-                        "ext:geoip_c4u.dat:phishing",
-                        "10.10.34.34",
-                        "10.10.34.35",
-                        "10.10.34.36",
-                    ],
-                    "outboundTag": TAG_BLOCK,
-                }
-            )
-        else:
-            rules.append(
-                {
-                    "type": "field",
-                    "ip": ["10.10.34.34", "10.10.34.35", "10.10.34.36"],
-                    "outboundTag": TAG_BLOCK,
-                }
-            )
+        mal_ips = ["10.10.34.34", "10.10.34.35", "10.10.34.36"]
+        if has_c4u_ip:
+            mal_ips = ["ext:geoip_c4u.dat:malware", "ext:geoip_c4u.dat:phishing"] + mal_ips
+        rules.append({"type": "field", "ip": mal_ips, "outboundTag": TAG_BLOCK})
 
     # Custom user rules: Block -> Proxy -> Direct
     for rule_list, tag in (
@@ -421,7 +534,13 @@ def _build_routing_rules(
         (routing.proxy_rules, TAG_PROXY),
         (routing.direct_rules, TAG_DIRECT),
     ):
-        domains, ips = _split_rule_entries(rule_list)
+        domains, ips = _split_rule_entries(
+            rule_list,
+            has_geoip=has_geoip,
+            has_geosite=has_geosite,
+            has_c4u_ip=has_c4u_ip,
+            has_c4u_site=has_c4u_site,
+        )
         if domains:
             rules.append({"type": "field", "domain": domains, "outboundTag": tag})
         if ips:
@@ -430,14 +549,21 @@ def _build_routing_rules(
     # Routing Mode rules
     mode = routing.routing_mode
     if mode in (RoutingMode.BYPASS_LAN.value, RoutingMode.BYPASS_LAN_MAINLAND.value):
-        rules.append({"type": "field", "ip": ["geoip:private"], "outboundTag": TAG_DIRECT})
-        rules.append({"type": "field", "domain": ["geosite:private"], "outboundTag": TAG_DIRECT})
+        rules.append({"type": "field", "ip": ["geoip:private"] if has_geoip else list(PRIVATE_CIDRS), "outboundTag": TAG_DIRECT})
+        if has_geosite:
+            rules.append({"type": "field", "domain": ["geosite:private"], "outboundTag": TAG_DIRECT})
 
     if mode in (RoutingMode.BYPASS_MAINLAND.value, RoutingMode.BYPASS_LAN_MAINLAND.value):
-        ir_site = "ext:geosite_c4u.dat:ir" if has_c4u else "geosite:category-ir"
-        ir_ip = "ext:geoip_c4u.dat:ir" if has_c4u else "geoip:ir"
-        rules.append({"type": "field", "domain": ["regexp:.*\\.ir$", ir_site], "outboundTag": TAG_DIRECT})
-        rules.append({"type": "field", "ip": [ir_ip], "outboundTag": TAG_DIRECT})
+        ir_domains = ["regexp:.*\\.ir$"]
+        if has_c4u_site:
+            ir_domains.append("ext:geosite_c4u.dat:ir")
+        elif has_geosite:
+            ir_domains.append("geosite:category-ir")
+        rules.append({"type": "field", "domain": ir_domains, "outboundTag": TAG_DIRECT})
+        if has_c4u_ip:
+            rules.append({"type": "field", "ip": ["ext:geoip_c4u.dat:ir"], "outboundTag": TAG_DIRECT})
+        elif has_geoip:
+            rules.append({"type": "field", "ip": ["geoip:ir"], "outboundTag": TAG_DIRECT})
 
     if mode == RoutingMode.GLOBAL_DIRECT.value:
         rules.append({"type": "field", "port": "0-65535", "outboundTag": TAG_DIRECT})
@@ -448,7 +574,7 @@ def _build_routing_rules(
 def _should_apply_fragment(profile: ServerProfile, frag: FragmentSettings) -> bool:
     if frag.mode == FragmentMode.OFF.value:
         return False
-    if profile.protocol_enum == ProtocolType.WIREGUARD:
+    if profile.protocol_enum in (ProtocolType.WIREGUARD, ProtocolType.MASQUE, ProtocolType.HYSTERIA2, ProtocolType.DNSTT):
         return False
     if frag.mode == FragmentMode.TLS.value:
         return profile.tls in ("tls", "reality")
@@ -617,23 +743,32 @@ def build_xray_config(
     # Standard direct, block, dns outbounds
     outbounds.extend(
         [
-            {"tag": TAG_DIRECT, "protocol": "freedom", "settings": {"domainStrategy": "UseIPv6" if settings.prefer_ipv6 else "UseIP"}},
+            {
+                "tag": TAG_DIRECT,
+                "protocol": "freedom",
+                "settings": {},
+                "streamSettings": {"sockopt": {"domainStrategy": "UseIPv6" if settings.prefer_ipv6 else "UseIP"}},
+            },
             {"tag": TAG_BLOCK, "protocol": "blackhole", "settings": {"response": {"type": "http"}}},
             {"tag": TAG_DNS, "protocol": "dns"},
         ]
     )
 
     # DNS configuration
+    _, has_geosite, _, _ = _geo_availability(assets_dir)
     dns_servers: list[Any] = []
     if settings.fake_dns_enabled:
         dns_servers.append("fakedns")
     if settings.remote_dns:
         dns_servers.append(settings.remote_dns)
     if settings.domestic_dns:
+        dom_domains = ["regexp:.*\\.ir$"]
+        if has_geosite:
+            dom_domains.insert(0, "geosite:private")
         dns_servers.append(
             {
                 "address": settings.domestic_dns,
-                "domains": ["geosite:private", "regexp:.*\\.ir$"],
+                "domains": dom_domains,
             }
         )
 

@@ -99,3 +99,18 @@ def test_chain_multihop_and_routing_blockers():
     rule_str = str(cfg["routing"]["rules"])
     assert "category-ads-all" in rule_str
     assert "10.10.34.34" in rule_str
+
+
+def test_missing_geo_assets_never_emits_geo_rules(tmp_path):
+    empty_assets = tmp_path / "empty_assets"
+    empty_assets.mkdir()
+    routing = RoutingConfig(
+        routing_mode=RoutingMode.BYPASS_LAN_MAINLAND.value,
+        ads_block_enabled=True,
+        malicious_block_enabled=True,
+    )
+    cfg = build_xray_config(_sample_vless(), AppSettings(), routing, assets_dir=empty_assets)
+    dumped = str(cfg)
+    assert "geosite:" not in dumped
+    assert "geoip:" not in dumped
+    assert "192.168.0.0/16" in dumped

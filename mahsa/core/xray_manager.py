@@ -135,11 +135,22 @@ class CoreManager:
     def download_mahsa_xray(
         self,
         progress_cb: Callable[[int, str], None] | None = None,
+        http_proxy_port: int | None = None,
     ) -> Path:
         asset_name = detect_xray_asset_name()
+        proxies = (
+            {"http": f"http://127.0.0.1:{http_proxy_port}", "https": f"http://127.0.0.1:{http_proxy_port}"}
+            if http_proxy_port
+            else None
+        )
         if progress_cb:
             progress_cb(5, f"Fetching Mahsa Xray-core release metadata ({asset_name})...")
-        resp = requests.get(MAHSA_XRAY_RELEASES_API, timeout=20, headers={"User-Agent": "MahsaNG-Desktop"})
+        resp = requests.get(
+            MAHSA_XRAY_RELEASES_API,
+            timeout=(10, 25),
+            proxies=proxies,
+            headers={"User-Agent": "MahsaNG-Desktop"},
+        )
         resp.raise_for_status()
         release = resp.json()
         tag = release.get("tag_name", "latest")
@@ -153,23 +164,38 @@ class CoreManager:
 
         zip_path = self.storage.bin_dir / asset_name
         if progress_cb:
-            progress_cb(15, f"Downloading {asset_name} ({tag})...")
-        with requests.get(download_url, stream=True, timeout=120, headers={"User-Agent": "MahsaNG-Desktop"}) as r:
+            progress_cb(12, f"Downloading {asset_name} ({tag})...")
+        with requests.get(
+            download_url,
+            stream=True,
+            timeout=(10, 60),
+            proxies=proxies,
+            headers={"User-Agent": "MahsaNG-Desktop"},
+        ) as r:
             r.raise_for_status()
             total = int(r.headers.get("content-length") or 0)
             written = 0
+            last_report = 0.0
             with open(zip_path, "wb") as fh:
                 for chunk in r.iter_content(chunk_size=65536):
                     if not chunk:
                         continue
                     fh.write(chunk)
                     written += len(chunk)
-                    if progress_cb and total > 0:
-                        pct = 15 + int((written / total) * 70)
-                        progress_cb(min(pct, 85), f"Downloading {asset_name}... {written // 1024} KB")
+                    now = time.monotonic()
+                    if progress_cb and (now - last_report >= 0.12 or (total and written >= total)):
+                        last_report = now
+                        if total > 0:
+                            pct = 12 + int((written / total) * 76)
+                            progress_cb(
+                                min(pct, 88),
+                                f"Downloading {asset_name}... {written / (1024 * 1024):.1f} / {total / (1024 * 1024):.1f} MB",
+                            )
+                        else:
+                            progress_cb(50, f"Downloading {asset_name}... {written / (1024 * 1024):.1f} MB")
 
         if progress_cb:
-            progress_cb(90, "Extracting Mahsa Xray-core...")
+            progress_cb(90, "Extracting Mahsa Xray-core & Geo assets...")
         exe_name = "xray.exe" if sys.platform == "win32" else "xray"
         target_bin = self.storage.bin_dir / exe_name
         with zipfile.ZipFile(zip_path, "r") as zf:
@@ -326,6 +352,17 @@ class CoreManager:
         self._log_thread = threading.Thread(target=self._read_logs, args=(proc,), daemon=True)
         self._log_thread.start()
 
+        # Verify process does not immediately crash on startup (e.g. invalid config or port in use)
+        deadline = time.monotonic() + 0.35
+        while time.monotonic() < deadline:
+            code = proc.poll()
+            if code is not None:
+                time.sleep(0.05)
+                recent = "\n".join(list(self._logs)[-5:])
+                self.stop()
+                raise RuntimeError(f"Core exited immediately (code {code}):\n{recent}")
+            time.sleep(0.05)
+
         if profile.protocol_enum.is_xray_native and self.storage.settings.speed_enabled:
             self._stats_thread = threading.Thread(target=self._poll_stats_loop, daemon=True)
             self._stats_thread.start()
@@ -337,12 +374,25 @@ class CoreManager:
             self._proc = None
             self.current_profile = None
         if proc is not None:
+            pid = proc.pid
             try:
                 proc.terminate()
-                proc.wait(timeout=3)
+                proc.wait(timeout=0.8)
             except Exception:
+                if sys.platform == "win32":
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(pid)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=2,
+                            creationflags=subprocess.CREATE_NO_WINDOW,
+                        )
+                    except Exception:
+                        pass
                 try:
                     proc.kill()
+                    proc.wait(timeout=1.0)
                 except Exception:
                     pass
             self.emit_log("Core process stopped.")

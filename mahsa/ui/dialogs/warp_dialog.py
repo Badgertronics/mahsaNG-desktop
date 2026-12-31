@@ -1,4 +1,4 @@
-"""Internal WARP Setup, Add WARP Config Generator, and Add MASQUE Config Dialogs."""
+"""Internal WARP Setup, Add WARP Config Generator, and Add MASQUE Config (Native Mahsa Xray-core P-256) Dialogs."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -22,41 +23,45 @@ from mahsa.models import ServerProfile, WarpProfile
 from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.warp_service import (
     build_masque_profile,
+    register_cloudflare_masque,
     register_cloudflare_warp,
     warp_to_server_profile,
 )
-from mahsa.ui.workers import FunctionWorker
+from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.spinner import SpinnerWidget
+from mahsa.ui.workers import WorkerMixin
 
 
-class WarpDialog(QDialog):
+class WarpDialog(QDialog, WorkerMixin):
     """Used for both 'Internal WARP Setup' and 'Add WARP Config'."""
 
     def __init__(self, warp: WarpProfile, *, mode: str = "add", http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.mode = mode  # "internal" | "add"
+        self.mode = mode
         self.http_proxy_port = http_proxy_port
         self.result_warp: WarpProfile | None = None
         self.result_server: ServerProfile | None = None
-        self._worker: FunctionWorker | None = None
 
         self.setWindowTitle("Internal WARP Setup" if mode == "internal" else "Add WARP Config Generator")
-        self.resize(500, 590)
+        self.resize(520, 600)
 
         root = QVBoxLayout(self)
         top_btns = QHBoxLayout()
-        self.btn_gen = QPushButton("Generate Free WARP Key (Cloudflare)")
+        self.spinner = SpinnerWidget(18, "#34d399", self)
+        self.btn_gen = QPushButton(get_icon("warp", "#ffffff"), " Generate Free WARP Key")
         self.btn_gen.setObjectName("primaryBtn")
         self.btn_gen.clicked.connect(self._generate_warp)
-        btn_paste = QPushButton("Paste wireguard:// URI")
+        btn_paste = QPushButton(get_icon("copy", "#34d399"), " Paste URI")
         btn_paste.clicked.connect(self._paste_uri)
         btn_clear = QPushButton("Clear")
         btn_clear.clicked.connect(self._clear_fields)
+        top_btns.addWidget(self.spinner)
         top_btns.addWidget(self.btn_gen)
         top_btns.addWidget(btn_paste)
         top_btns.addWidget(btn_clear)
         root.addLayout(top_btns)
 
-        self.lbl_status = QLabel("Click 'Generate Free WARP Key' to register a fresh Cloudflare WARP profile with Mahsa WireGuard Noise.")
+        self.lbl_status = QLabel("Generate a free Cloudflare WARP WireGuard profile with Mahsa Noise.")
         self.lbl_status.setWordWrap(True)
         root.addWidget(self.lbl_status)
 
@@ -99,7 +104,7 @@ class WarpDialog(QDialog):
         root.addLayout(form)
 
         bottom = QHBoxLayout()
-        btn_export = QPushButton("Export wireguard:// URI")
+        btn_export = QPushButton(get_icon("copy", "#34d399"), " Export URI")
         btn_export.clicked.connect(self._export_uri)
         btn_save = QPushButton("Save Internal WARP" if mode == "internal" else "Add WARP to Server List")
         btn_save.setObjectName("primaryBtn")
@@ -148,25 +153,27 @@ class WarpDialog(QDialog):
 
     def _generate_warp(self) -> None:
         self.btn_gen.setEnabled(False)
+        self.spinner.start()
         self.lbl_status.setText("Contacting Cloudflare WARP registration API...")
-        self._worker = FunctionWorker(
+        self.run_bg(
             register_cloudflare_warp,
             clean_ip=self.ed_ip.text().strip() or "162.159.192.1",
             clean_port=self.sp_port.value(),
             remarks=self.ed_remarks.text().strip() or "Mahsa WARP",
             http_proxy_port=self.http_proxy_port,
+            on_ok=self._on_gen_ok,
+            on_err=self._on_gen_err,
         )
-        self._worker.finished_result.connect(self._on_gen_ok)
-        self._worker.failed.connect(self._on_gen_err)
-        self._worker.start()
 
     def _on_gen_ok(self, w: WarpProfile) -> None:
         self.btn_gen.setEnabled(True)
+        self.spinner.stop()
         self._populate_from_warp(w)
         self.lbl_status.setText("Successfully registered free Cloudflare WARP profile!")
 
     def _on_gen_err(self, err: str) -> None:
         self.btn_gen.setEnabled(True)
+        self.spinner.stop()
         self.lbl_status.setText(f"WARP registration failed: {err}")
 
     def _paste_uri(self) -> None:
@@ -210,15 +217,37 @@ class WarpDialog(QDialog):
         self.result_server = warp_to_server_profile(w)
         self.accept()
 
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
 
-class MasqueDialog(QDialog):
-    def __init__(self, parent=None) -> None:
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)
+
+
+class MasqueDialog(QDialog, WorkerMixin):
+    def __init__(self, *, http_proxy_port: int | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Add MASQUE Relay Config")
-        self.resize(460, 440)
+        self.http_proxy_port = http_proxy_port
+        self.setWindowTitle("Add MASQUE Relay Config (Native Mahsa Xray-core)")
+        self.resize(500, 520)
         self.result_server: ServerProfile | None = None
 
         root = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
+        self.btn_gen = QPushButton(get_icon("masque", "#ffffff"), " Generate Free Cloudflare MASQUE Key")
+        self.btn_gen.setObjectName("primaryBtn")
+        self.btn_gen.clicked.connect(self._generate_masque)
+        top.addWidget(self.spinner)
+        top.addWidget(self.btn_gen, 1)
+        root.addLayout(top)
+
+        self.lbl_status = QLabel("Runs natively inside Mahsa Xray-core (no external usque binary required).")
+        self.lbl_status.setWordWrap(True)
+        root.addWidget(self.lbl_status)
+
         form = QFormLayout()
         self.ed_remarks = QLineEdit("Mahsa MASQUE")
         self.ed_endpoint = QLineEdit("162.159.198.1")
@@ -226,13 +255,16 @@ class MasqueDialog(QDialog):
         self.sp_port.setRange(1, 65535)
         self.sp_port.setValue(443)
         self.cb_transport = QComboBox()
-        self.cb_transport.addItems(["http3", "h2"])
+        self.cb_transport.addItems(["h3", "h2"])
+        self.ed_local = QLineEdit("172.16.0.2/32")
         self.ed_sni = QLineEdit("consumer-masque.cloudflareclient.com")
         self.ed_dns = QLineEdit("1.1.1.1")
         self.sp_mtu = QSpinBox()
         self.sp_mtu.setRange(576, 9000)
         self.sp_mtu.setValue(1280)
-        self.ed_ech = QLineEdit("")
+        self.ed_priv_pem = QPlainTextEdit()
+        self.ed_priv_pem.setPlaceholderText("Auto-generated ECDSA P-256 PKCS#8 PEM if left blank")
+        self.ed_priv_pem.setMaximumHeight(75)
         self.ed_wnoise = QLineEdit("quic")
         self.ed_wnoisecount = QLineEdit("10")
         self.ed_wpayloadsize = QLineEdit("5-10")
@@ -242,10 +274,11 @@ class MasqueDialog(QDialog):
         form.addRow("Endpoint IP:", self.ed_endpoint)
         form.addRow("Port:", self.sp_port)
         form.addRow("Transport:", self.cb_transport)
+        form.addRow("Local Address:", self.ed_local)
         form.addRow("SNI:", self.ed_sni)
-        form.addRow("DNS:", self.ed_dns)
+        form.addRow("Remote DNS:", self.ed_dns)
         form.addRow("MTU:", self.sp_mtu)
-        form.addRow("ECH / DoH:", self.ed_ech)
+        form.addRow("P-256 Private Key:", self.ed_priv_pem)
         form.addRow("wnoise:", self.ed_wnoise)
         form.addRow("wnoisecount:", self.ed_wnoisecount)
         form.addRow("wpayloadsize:", self.ed_wpayloadsize)
@@ -257,6 +290,33 @@ class MasqueDialog(QDialog):
         btns.rejected.connect(self.reject)
         root.addWidget(btns)
 
+    def _generate_masque(self) -> None:
+        self.btn_gen.setEnabled(False)
+        self.spinner.start()
+        self.lbl_status.setText("Generating ECDSA P-256 key & registering Cloudflare MASQUE...")
+        self.run_bg(
+            register_cloudflare_masque,
+            remarks=self.ed_remarks.text().strip() or "Mahsa MASQUE",
+            endpoint=self.ed_endpoint.text().strip() or "162.159.198.1",
+            port=self.sp_port.value(),
+            transport=self.cb_transport.currentText(),
+            http_proxy_port=self.http_proxy_port,
+            on_ok=self._on_gen_ok,
+            on_err=self._on_gen_err,
+        )
+
+    def _on_gen_ok(self, prof: ServerProfile) -> None:
+        self.btn_gen.setEnabled(True)
+        self.spinner.stop()
+        self.ed_priv_pem.setPlainText(prof.user_id)
+        self.ed_local.setText(prof.local_address)
+        self.lbl_status.setText("Cloudflare MASQUE P-256 identity ready!")
+
+    def _on_gen_err(self, err: str) -> None:
+        self.btn_gen.setEnabled(True)
+        self.spinner.stop()
+        self.lbl_status.setText(f"Generation failed: {err}")
+
     def _on_ok(self) -> None:
         self.result_server = build_masque_profile(
             remarks=self.ed_remarks.text().strip() or "Mahsa MASQUE",
@@ -267,9 +327,18 @@ class MasqueDialog(QDialog):
             dns=self.ed_dns.text().strip(),
             mtu=self.sp_mtu.value(),
             allow_insecure=self.chk_insecure.isChecked(),
-            ech_doh=self.ed_ech.text().strip(),
             wnoise=self.ed_wnoise.text().strip(),
             wnoisecount=self.ed_wnoisecount.text().strip(),
             wpayloadsize=self.ed_wpayloadsize.text().strip(),
+            private_key_pem=self.ed_priv_pem.toPlainText().strip(),
+            local_address=self.ed_local.text().strip() or "172.16.0.2/32",
         )
         self.accept()
+
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)

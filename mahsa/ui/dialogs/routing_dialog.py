@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (
 from mahsa.constants import DomainStrategy, RoutingMode
 from mahsa.core.assets_manager import AssetsManager
 from mahsa.storage import StorageManager
-from mahsa.ui.workers import FunctionWorker
+from mahsa.ui.widgets.spinner import SpinnerWidget
+from mahsa.ui.workers import WorkerMixin
 
 
 class RoutingAndPerAppDialog(QDialog):
@@ -126,11 +127,10 @@ class RoutingAndPerAppDialog(QDialog):
         self.accept()
 
 
-class GeoAssetsDialog(QDialog):
+class GeoAssetsDialog(QDialog, WorkerMixin):
     def __init__(self, assets_mgr: AssetsManager, parent=None) -> None:
         super().__init__(parent)
         self.assets_mgr = assets_mgr
-        self._worker: FunctionWorker | None = None
         self.setWindowTitle("GeoIP / GeoSite Assets Manager")
         self.resize(620, 420)
 
@@ -140,9 +140,14 @@ class GeoAssetsDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         root.addWidget(self.table, 1)
 
+        prog_row = QHBoxLayout()
+        self.spinner = SpinnerWidget(18, "#34d399", self)
         self.progress = QProgressBar()
+        prog_row.addWidget(self.spinner)
+        prog_row.addWidget(self.progress, 1)
+        root.addLayout(prog_row)
+
         self.lbl_status = QLabel("Manage geoip.dat, geosite.dat, geoip_c4u.dat, and geosite_c4u.dat.")
-        root.addWidget(self.progress)
         root.addWidget(self.lbl_status)
 
         btns = QHBoxLayout()
@@ -176,23 +181,38 @@ class GeoAssetsDialog(QDialog):
         if row < 0 or row >= len(self._items):
             return
         name = self._items[row].name
+        self.spinner.start()
+        self.progress.setValue(0)
         self.lbl_status.setText(f"Downloading {name}...")
-        self._worker = FunctionWorker(self.assets_mgr.download_geo_asset, name)
-        self._worker.finished_result.connect(lambda _p: (self.progress.setValue(100), self.lbl_status.setText(f"Updated {name}"), self._refresh()))
-        self._worker.failed.connect(lambda e: QMessageBox.warning(self, "Download Error", e))
-        self._worker.start()
+        self.run_bg(
+            self.assets_mgr.download_geo_asset,
+            name,
+            pass_progress=True,
+            on_progress=lambda p, m: (self.progress.setValue(p), self.lbl_status.setText(m)),
+            on_ok=lambda _p: (self.spinner.stop(), self.progress.setValue(100), self.lbl_status.setText(f"Updated {name}"), self._refresh()),
+            on_err=lambda e: (self.spinner.stop(), QMessageBox.warning(self, "Download Error", e)),
+        )
 
     def _download_all(self) -> None:
+        self.spinner.start()
+        self.progress.setValue(0)
         self.lbl_status.setText("Updating all geoip/geosite assets...")
 
-        def _all() -> None:
-            for name in ("geoip.dat", "geosite.dat", "geoip_c4u.dat", "geosite_c4u.dat"):
-                self.assets_mgr.download_geo_asset(name)
+        def _all(progress_cb=None) -> None:
+            names = ("geoip.dat", "geosite.dat", "geoip_c4u.dat", "geosite_c4u.dat")
+            for idx, name in enumerate(names):
+                self.assets_mgr.download_geo_asset(
+                    name,
+                    progress_cb=(lambda p, m, i=idx: progress_cb(int((i * 100 + p) / len(names)), m)) if progress_cb else None,
+                )
 
-        self._worker = FunctionWorker(_all)
-        self._worker.finished_result.connect(lambda _: (self.progress.setValue(100), self.lbl_status.setText("All geo assets updated!"), self._refresh()))
-        self._worker.failed.connect(lambda e: QMessageBox.warning(self, "Download Error", e))
-        self._worker.start()
+        self.run_bg(
+            _all,
+            pass_progress=True,
+            on_progress=lambda p, m: (self.progress.setValue(p), self.lbl_status.setText(m)),
+            on_ok=lambda _: (self.spinner.stop(), self.progress.setValue(100), self.lbl_status.setText("All geo assets updated!"), self._refresh()),
+            on_err=lambda e: (self.spinner.stop(), QMessageBox.warning(self, "Download Error", e)),
+        )
 
     def _import_local(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Import Geo Asset", "", "Geo Data (*.dat);;All Files (*)")
@@ -205,3 +225,11 @@ class GeoAssetsDialog(QDialog):
         if 0 <= row < len(self._items):
             self.assets_mgr.delete_asset(self._items[row].name)
             self._refresh()
+
+    def closeEvent(self, event) -> None:
+        self.detach_all_workers()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self.detach_all_workers()
+        super().done(r)

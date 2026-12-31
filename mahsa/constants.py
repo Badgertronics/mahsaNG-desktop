@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
+import sys
 from enum import Enum
+from pathlib import Path
+
+
+def get_bundled_assets_dir() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        cand = Path(sys._MEIPASS) / "assets"
+        if cand.is_dir():
+            return cand
+    return Path(__file__).resolve().parent.parent / "assets"
 
 
 class ProtocolType(str, Enum):
@@ -57,6 +67,9 @@ class ProtocolType(str, Enum):
             ProtocolType.SHADOWSOCKS,
             ProtocolType.SOCKS,
             ProtocolType.WIREGUARD,
+            ProtocolType.HYSTERIA2,
+            ProtocolType.MASQUE,
+            ProtocolType.DNSTT,
             ProtocolType.CHAIN,
             ProtocolType.CUSTOM,
         }
@@ -291,21 +304,66 @@ GEO_C4U_BASE = "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/
 ANNOUNCEMENT_TXT_URL = "https://raw.githubusercontent.com/GFW-knocker/MahsaNG/master/txt_announcement.txt"
 ANNOUNCEMENT_HTML_URL = "https://raw.githubusercontent.com/GFW-knocker/MahsaNG/master/web_announcement.html"
 
-# Public community free config sources (open-source endpoints; users can add/edit any URL)
+# Verified live public community free config sources on GitHub
 DEFAULT_FREE_CONFIG_SOURCES = [
     {
-        "name": "Barry-far V2ray Configs (Mixed)",
+        "name": "Barry-far V2ray-config (All Configs)",
+        "url": "https://raw.githubusercontent.com/barry-far/V2ray-config/main/All_Configs_Sub.txt",
+        "enabled": True,
+    },
+    {
+        "name": "Barry-far V2ray-config (Sub1)",
         "url": "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt",
         "enabled": True,
     },
     {
-        "name": "Epodonios V2ray Configs",
-        "url": "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt",
+        "name": "SoliSpirit v2ray-configs (All)",
+        "url": "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/all_configs.txt",
         "enabled": True,
     },
     {
-        "name": "MahsaNet / Custom Endpoint",
-        "url": "",
+        "name": "Mahdibland V2RayAggregator (Merge)",
+        "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+        "enabled": True,
+    },
+    {
+        "name": "MatinGhanbari v2ray-configs (All)",
+        "url": "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt",
+        "enabled": True,
+    },
+    {
+        "name": "ALIILAPRO v2rayNG-Config",
+        "url": "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt",
+        "enabled": True,
+    },
+    {
+        "name": "Surfboardv2ray TGParse (VLESS)",
+        "url": "https://raw.githubusercontent.com/Surfboardv2ray/TGParse/main/splitted/vless",
+        "enabled": True,
+    },
+    {
+        "name": "F0rc3Run Best-Results",
+        "url": "https://raw.githubusercontent.com/F0rc3Run/F0rc3Run/main/Best-Results/proxies.txt",
+        "enabled": True,
+    },
+    {
+        "name": "Arshiacomplus v2rayExtractor (Mix)",
+        "url": "https://raw.githubusercontent.com/arshiacomplus/v2rayExtractor/main/mix/sub.html",
+        "enabled": True,
+    },
+    {
+        "name": "Peasoft NoMoreWalls",
+        "url": "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list_raw.txt",
+        "enabled": True,
+    },
+    {
+        "name": "Roosterkid OpenProxyList (V2Ray)",
+        "url": "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt",
+        "enabled": False,
+    },
+    {
+        "name": "MrPooyaX Shenzo",
+        "url": "https://raw.githubusercontent.com/MrPooyaX/VpnsFucking/main/Shenzo.txt",
         "enabled": False,
     },
 ]

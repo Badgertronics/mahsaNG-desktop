@@ -45,6 +45,10 @@ def main(argv: list[str] | None = None) -> int:
 
     _hide_windows_console()
 
+    from mahsa.crash_logger import install_crash_logger
+
+    install_crash_logger()
+
     from PySide6.QtWidgets import QApplication
     from mahsa.ui.main_window import MainWindow
 

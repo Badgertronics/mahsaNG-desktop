@@ -18,6 +18,7 @@ from mahsa.constants import (
     GEO_C4U_BASE,
     GEO_LOYALSOLDIER_BASE,
     MAHSA_XRAY_RELEASES_API,
+    get_bundled_assets_dir,
 )
 
 
@@ -43,7 +44,7 @@ class AssetsManager:
     def __init__(self, assets_dir: Path, bundled_assets_root: Path | None = None) -> None:
         self.assets_dir = assets_dir
         self.assets_dir.mkdir(parents=True, exist_ok=True)
-        self.bundled_root = bundled_assets_root or (Path(__file__).resolve().parents[2] / "assets")
+        self.bundled_root = bundled_assets_root or get_bundled_assets_dir()
 
     def copy_bundled_rules(self) -> list[str]:
         copied: list[str] = []
