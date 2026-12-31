@@ -25,11 +25,13 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import DEFAULT_FREE_CONFIG_SOURCES, ISP_PRESETS
+from mahsa.i18n import tr_help
 from mahsa.models import RotatingConfigSettings, ServerProfile
 from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.free_configs import ensure_free_subscription, fetch_free_configs
 from mahsa.storage import StorageManager
 from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -48,6 +50,10 @@ class FreeAndRotatingDialog(QDialog, WorkerMixin):
         self.resize(620, 580)
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("free_configs", storage.settings.language), self))
+        root.addLayout(hdr)
         tabs = QTabWidget()
         root.addWidget(tabs, 1)
 

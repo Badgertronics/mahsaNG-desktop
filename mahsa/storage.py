@@ -66,15 +66,20 @@ class StorageManager:
         self._warp_path = self.data_dir / "warp.json"
 
         self.servers: list[ServerProfile] = []
+        self._server_index: dict[str, ServerProfile] = {}
         self.subscriptions: list[SubscriptionItem] = []
         self.settings: AppSettings = AppSettings()
         self.routing: RoutingConfig = RoutingConfig()
         self.warp: WarpProfile = WarpProfile()
         self.load_all()
 
+    def _rebuild_index(self) -> None:
+        self._server_index = {s.id: s for s in self.servers}
+
     def load_all(self) -> None:
         raw_servers = _read_json(self._servers_path, [])
         self.servers = [ServerProfile.from_dict(s) for s in raw_servers if isinstance(s, dict)]
+        self._rebuild_index()
 
         raw_subs = _read_json(self._subs_path, [])
         self.subscriptions = [SubscriptionItem.from_dict(s) for s in raw_subs if isinstance(s, dict)]
@@ -84,6 +89,7 @@ class StorageManager:
         self.warp = WarpProfile.from_dict(_read_json(self._warp_path, None))
 
     def save_servers(self) -> None:
+        self._rebuild_index()
         _atomic_write_json(self._servers_path, [s.to_dict() for s in self.servers])
 
     def save_subscriptions(self) -> None:
@@ -108,10 +114,19 @@ class StorageManager:
     # ---- Server helpers ----
 
     def get_server(self, server_id: str) -> ServerProfile | None:
-        for s in self.servers:
-            if s.id == server_id:
-                return s
+        found = self._server_index.get(server_id)
+        if found is not None:
+            return found
+        if len(self._server_index) != len(self.servers):
+            self._rebuild_index()
+            return self._server_index.get(server_id)
         return None
+
+    def get_servers_by_ids(self, server_ids: list[str]) -> list[ServerProfile]:
+        if len(self._server_index) != len(self.servers):
+            self._rebuild_index()
+        idx = self._server_index
+        return [idx[sid] for sid in server_ids if sid in idx]
 
     def get_selected_server(self) -> ServerProfile | None:
         if self.settings.selected_server_id:

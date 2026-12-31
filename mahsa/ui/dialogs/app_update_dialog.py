@@ -1,0 +1,216 @@
+"""Application Update Dialog — checks GitHub Releases, displays changelog, and installs updates."""
+
+from __future__ import annotations
+
+import platform
+import webbrowser
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QTextBrowser,
+    QVBoxLayout,
+)
+
+from mahsa import __app_name__, __version__
+from mahsa.services.updater import (
+    GITHUB_RELEASES_URL,
+    UpdateInfo,
+    check_app_update,
+    download_update_asset,
+    is_frozen_app,
+    launch_windows_self_update,
+    open_downloaded_folder,
+)
+from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.spinner import SpinnerWidget
+from mahsa.ui.workers import WorkerMixin
+
+
+class AppUpdateDialog(QDialog, WorkerMixin):
+    progress_sig = Signal(int, int, str)
+
+    def __init__(self, update_info: UpdateInfo | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"{__app_name__} — Software Update")
+        self.resize(560, 440)
+        self._info: UpdateInfo | None = update_info
+        self._downloaded_path: Path | None = None
+
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        hdr = QHBoxLayout()
+        self.spinner = SpinnerWidget(20, "#34d399", self)
+        self.lbl_title = QLabel(f"Current Version: v{__version__}")
+        self.lbl_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #34d399;")
+        hdr.addWidget(self.spinner)
+        hdr.addWidget(self.lbl_title, 1)
+        root.addLayout(hdr)
+
+        self.lbl_status = QLabel("Checking GitHub for the latest release...")
+        self.lbl_status.setWordWrap(True)
+        root.addWidget(self.lbl_status)
+
+        self.changelog_view = QTextBrowser()
+        self.changelog_view.setOpenExternalLinks(True)
+        self.changelog_view.setPlaceholderText("Release notes will appear here.")
+        root.addWidget(self.changelog_view, 1)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setVisible(False)
+        root.addWidget(self.progress)
+
+        btn_row = QHBoxLayout()
+        self.btn_recheck = QPushButton(get_icon("refresh", "#94a3b8", 16), " Check Again")
+        self.btn_recheck.clicked.connect(self._start_check)
+
+        self.btn_github = QPushButton(get_icon("globe", "#38bdf8", 16), " Open GitHub Release")
+        self.btn_github.clicked.connect(self._open_release_page)
+
+        self.btn_download = QPushButton(get_icon("download", "#ffffff", 16), " Download & Update")
+        self.btn_download.setObjectName("primaryBtn")
+        self.btn_download.setEnabled(False)
+        self.btn_download.clicked.connect(self._start_download)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.accept)
+
+        btn_row.addWidget(self.btn_recheck)
+        btn_row.addWidget(self.btn_github)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_download)
+        btn_row.addWidget(self.btn_close)
+        root.addLayout(btn_row)
+
+        self.progress_sig.connect(self._on_progress_ui)
+
+        if self._info is not None:
+            self._apply_info(self._info)
+        else:
+            self._start_check()
+
+    def _start_check(self) -> None:
+        self.spinner.start()
+        self.btn_recheck.setEnabled(False)
+        self.btn_download.setEnabled(False)
+        self.lbl_status.setText("Checking GitHub Releases...")
+        self.run_bg(
+            check_app_update,
+            on_ok=self._on_check_done,
+            on_err=self._on_check_err,
+        )
+
+    def _on_check_done(self, info: UpdateInfo | None) -> None:
+        self.spinner.stop()
+        self.btn_recheck.setEnabled(True)
+        if info is None:
+            self.lbl_status.setText("Could not retrieve release information.")
+            return
+        self._info = info
+        self._apply_info(info)
+
+    def _on_check_err(self, err: str) -> None:
+        self.spinner.stop()
+        self.btn_recheck.setEnabled(True)
+        self.lbl_status.setText(f"Update check failed: {err}")
+
+    def _apply_info(self, info: UpdateInfo) -> None:
+        if info.has_update:
+            self.lbl_title.setText(f"Update Available: v{info.current_version}  →  v{info.latest_version}")
+            size_mb = f" ({info.asset_size / (1024 * 1024):.1f} MB)" if info.asset_size else ""
+            if info.asset_url:
+                self.lbl_status.setText(f"Ready to download: {info.asset_name}{size_mb}")
+                self.btn_download.setEnabled(True)
+            else:
+                self.lbl_status.setText("New version is available on GitHub Releases (open browser to download).")
+                self.btn_download.setEnabled(False)
+        else:
+            self.lbl_title.setText(f"You are up to date (v{info.current_version})")
+            self.lbl_status.setText(f"Latest release on GitHub: {info.tag_name}")
+            self.btn_download.setEnabled(False)
+
+        self.changelog_view.setMarkdown(info.changelog or f"### {info.release_name}\n\nNo release notes provided.")
+
+    def _open_release_page(self) -> None:
+        url = self._info.html_url if self._info and self._info.html_url else GITHUB_RELEASES_URL
+        webbrowser.open(url)
+
+    def _start_download(self) -> None:
+        if not self._info or not self._info.asset_url:
+            return
+        self.spinner.start()
+        self.progress.setVisible(True)
+        self.progress.setValue(0)
+        self.btn_download.setEnabled(False)
+        self.btn_recheck.setEnabled(False)
+        info = self._info
+
+        def _work():
+            return download_update_asset(
+                info,
+                progress_cb=lambda done, total, msg: self.progress_sig.emit(done, total, msg),
+            )
+
+        self.run_bg(
+            _work,
+            on_ok=self._on_download_done,
+            on_err=self._on_download_err,
+        )
+
+    def _on_progress_ui(self, done: int, total: int, msg: str) -> None:
+        self.lbl_status.setText(msg)
+        if total > 0:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(min(100, int(done * 100 / total)))
+        else:
+            self.progress.setRange(0, 0)
+
+    def _on_download_done(self, path: Path) -> None:
+        self.spinner.stop()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(100)
+        self._downloaded_path = path
+        self.btn_recheck.setEnabled(True)
+
+        if platform.system().lower().startswith("win") and is_frozen_app() and path.suffix.lower() == ".zip":
+            ans = QMessageBox.question(
+                self,
+                "Install Update",
+                f"Downloaded {path.name}.\n\nClose MahsaNG Desktop, apply the update, and relaunch automatically?",
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                ok, msg = launch_windows_self_update(path)
+                if ok:
+                    QApplication.quit()
+                    return
+                QMessageBox.warning(self, "Update", msg)
+            else:
+                open_downloaded_folder(path)
+            return
+
+        QMessageBox.information(
+            self,
+            "Update Downloaded",
+            f"Saved update package to:\n{path}\n\nOpening the download folder so you can install it.",
+        )
+        try:
+            open_downloaded_folder(path)
+        except Exception:
+            pass
+
+    def _on_download_err(self, err: str) -> None:
+        self.spinner.stop()
+        self.progress.setVisible(False)
+        self.btn_download.setEnabled(True)
+        self.btn_recheck.setEnabled(True)
+        self.lbl_status.setText(f"Download failed: {err}")
+        QMessageBox.warning(self, "Download Failed", err)

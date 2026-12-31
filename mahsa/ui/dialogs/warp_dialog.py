@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from mahsa.i18n import tr_help
 from mahsa.models import ServerProfile, WarpProfile
 from mahsa.parsers.uri_parser import export_uri, parse_uri
 from mahsa.services.warp_service import (
@@ -28,6 +29,7 @@ from mahsa.services.warp_service import (
     warp_to_server_profile,
 )
 from mahsa.ui.icons import get_icon
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -58,6 +60,8 @@ class WarpDialog(QDialog, WorkerMixin):
         top_btns.addWidget(self.spinner)
         top_btns.addWidget(self.btn_gen)
         top_btns.addWidget(btn_paste)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        top_btns.addWidget(HelpBadge(tr_help("warp", lang), self))
         top_btns.addWidget(btn_clear)
         root.addLayout(top_btns)
 

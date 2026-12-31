@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import threading
 from enum import Enum
 from pathlib import Path
@@ -36,14 +37,16 @@ from mahsa.constants import ConnectionMode, ProtocolType, get_bundled_assets_dir
 from mahsa.core.assets_manager import AssetsManager
 from mahsa.core.system_net import SystemProxyManager, TunManager
 from mahsa.core.xray_manager import CoreManager, TrafficStats, format_speed
-from mahsa.i18n import is_rtl, tr
+from mahsa.i18n import is_rtl, tr, tr_help
 from mahsa.models import FragmentSettings, ServerProfile, new_id
 from mahsa.parsers.uri_parser import export_batch, export_uri, parse_batch, parse_uri
 from mahsa.services.free_configs import RotatingConfigEngine
 from mahsa.services.qr_utils import decode_qr_from_image
-from mahsa.services.speedtest import batch_tcping, real_ping_profile, test_http_delay
+from mahsa.services.speedtest import batch_real_ping, batch_tcping, test_http_delay
 from mahsa.services.subscriptions import update_all_subscriptions
+from mahsa.services.updater import UpdateInfo, check_app_update
 from mahsa.storage import StorageManager
+from mahsa.ui.dialogs.app_update_dialog import AppUpdateDialog
 from mahsa.ui.dialogs.backup_dialog import BackupRestoreDialog
 from mahsa.ui.dialogs.fragment_dialog import FragmentSettingsDialog
 from mahsa.ui.dialogs.free_config_dialog import DonateConfigDialog, FreeAndRotatingDialog
@@ -65,6 +68,7 @@ from mahsa.ui.dialogs.youtube_dialog import YouTubeConfigDialog
 from mahsa.ui.icons import get_icon
 from mahsa.ui.theme import get_stylesheet
 from mahsa.ui.tray import MahsaTrayIcon
+from mahsa.ui.widgets.modern_controls import HelpBadge, ToggleSwitch, UpdateBanner
 from mahsa.ui.widgets.qr_dialog import QRShareDialog
 from mahsa.ui.widgets.server_list import ServerTableWidget
 from mahsa.ui.widgets.spinner import LoadingBanner, SpinnerWidget
@@ -81,6 +85,7 @@ class ConnState(str, Enum):
 class MainWindow(QMainWindow, WorkerMixin):
     stats_updated = Signal(object)
     rotate_requested = Signal(object)
+    ping_cell_updated = Signal(str, int)
 
     def __init__(self, storage: StorageManager | None = None, *, enable_tray: bool = True) -> None:
         super().__init__()
@@ -107,17 +112,21 @@ class MainWindow(QMainWindow, WorkerMixin):
         self._ping_cancel = threading.Event()
         self.tray: MahsaTrayIcon | None = None
         self._free_dialog: FreeAndRotatingDialog | None = None
+        self._latest_update_info: UpdateInfo | None = None
+        self._section_headers: list[tuple[str, QLabel]] = []
+        self._help_badges: list[tuple[str, HelpBadge]] = []
 
         self.icon_path = get_bundled_assets_dir() / "icon.png"
         if self.icon_path.exists():
             self.setWindowIcon(QIcon(str(self.icon_path)))
 
-        self.resize(1200, 760)
+        self.resize(1240, 780)
         self.stats_updated.connect(self._on_stats_ui)
         self.rotate_requested.connect(self._on_rotate_server)
         self.core.add_stats_listener(lambda st: self.stats_updated.emit(st))
 
         self._build_ui()
+        self.ping_cell_updated.connect(self.server_table.update_server_latency)
         self._setup_shortcuts()
         self.apply_theme_and_language()
         self.refresh_tabs()
@@ -136,10 +145,32 @@ class MainWindow(QMainWindow, WorkerMixin):
         if self.storage.settings.auto_connect_on_start and self.storage.get_selected_server():
             self.connect_selected()
 
+        if self.storage.settings.auto_check_updates and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(2500, self.check_app_updates_silent)
+
     # ---- UI Construction ----
 
     def _t(self, key: str) -> str:
         return tr(key, self.storage.settings.language)
+
+    def _h(self, key: str) -> str:
+        return tr_help(key, self.storage.settings.language)
+
+    def _make_help_badge(self, help_key: str) -> HelpBadge:
+        badge = HelpBadge(self._h(help_key), self)
+        self._help_badges.append((help_key, badge))
+        return badge
+
+    def _add_sidebar_section(self, title_key: str, help_key: str) -> None:
+        row = QHBoxLayout()
+        row.setContentsMargins(6, 8, 4, 2)
+        row.setSpacing(6)
+        lbl = QLabel(self._t(title_key))
+        lbl.setObjectName("sectionHeader")
+        row.addWidget(lbl, 1)
+        row.addWidget(self._make_help_badge(help_key))
+        self.nav_layout.addLayout(row)
+        self._section_headers.append((title_key, lbl))
 
     def _icon_color(self) -> str:
         return "#047857" if self.storage.settings.theme == "light" else "#34d399"
@@ -151,12 +182,12 @@ class MainWindow(QMainWindow, WorkerMixin):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # ---- Left Sidebar (Iconic MahsaNG Drawer) ----
+        # ---- Left Sidebar (Modern Grouped MahsaNG Drawer) ----
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(225)
+        self.sidebar.setFixedWidth(244)
         side_outer = QVBoxLayout(self.sidebar)
-        side_outer.setContentsMargins(8, 10, 8, 10)
+        side_outer.setContentsMargins(10, 12, 10, 10)
         side_outer.setSpacing(4)
 
         brand_row = QHBoxLayout()
@@ -173,56 +204,83 @@ class MainWindow(QMainWindow, WorkerMixin):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         nav_container = QWidget()
         self.nav_layout = QVBoxLayout(nav_container)
-        self.nav_layout.setContentsMargins(0, 0, 0, 0)
+        self.nav_layout.setContentsMargins(0, 0, 4, 0)
         self.nav_layout.setSpacing(2)
         scroll.setWidget(nav_container)
         side_outer.addWidget(scroll, 1)
 
-        # Inline toggles: Ads Block & Malicious Block
-        self.chk_ads_block = QCheckBox(self._t("nav_ads_block"))
+        # Protection Section (Modern ToggleSwitches)
+        self._add_sidebar_section("section_protection", "protection")
+        self.chk_ads_block = ToggleSwitch(self._t("nav_ads_block"))
         self.chk_ads_block.setChecked(self.storage.routing.ads_block_enabled)
-        self.chk_ads_block.setIcon(get_icon("ads", "#f59e0b", 16))
         self.chk_ads_block.toggled.connect(self._on_ads_toggled)
         self.nav_layout.addWidget(self.chk_ads_block)
 
-        self.chk_malicious_block = QCheckBox(self._t("nav_malicious_block"))
+        self.chk_malicious_block = ToggleSwitch(self._t("nav_malicious_block"))
         self.chk_malicious_block.setChecked(self.storage.routing.malicious_block_enabled)
-        self.chk_malicious_block.setIcon(get_icon("shield_alert", "#ef4444", 16))
         self.chk_malicious_block.toggled.connect(self._on_malicious_toggled)
         self.nav_layout.addWidget(self.chk_malicious_block)
 
         self._nav_buttons: list[tuple[str, str, QPushButton]] = []
-        nav_items = [
-            ("nav_free_configs", "free", self.open_free_configs_dialog),
-            ("nav_warp_generate", "warp", lambda: self.open_warp_dialog("add")),
-            ("nav_warp_setup", "warp", lambda: self.open_warp_dialog("internal")),
-            ("nav_masque", "masque", self.open_masque_dialog),
-            ("nav_youtube", "youtube", self.open_youtube_dialog),
-            ("nav_telegram_proxy", "telegram", self.open_telegram_proxy_dialog),
-            ("nav_donate", "donate", self.open_donate_dialog),
-            ("nav_tunnel", "chain", lambda: self.open_server_editor(protocol=ProtocolType.CHAIN)),
-            ("nav_dns_scanner", "dns", self.open_dns_scanner_dialog),
-            ("nav_ip_scanner", "radar", self.open_ip_scanner_dialog),
-            ("nav_network_tools", "network", self.open_network_tools_dialog),
-            ("nav_psiphon", "psiphon", self.open_psiphon_dialog),
-            ("nav_subscriptions", "sub", self.open_subscriptions_dialog),
-            ("nav_routing", "route", self.open_routing_dialog),
-            ("nav_geo_assets", "geo", self.open_geo_assets_dialog),
-            ("nav_backup", "backup", self.open_backup_dialog),
-            ("nav_update", "update", self.open_update_dialog),
-            ("nav_settings", "settings", self.open_settings_dialog),
-            ("nav_logcat", "log", self.open_logcat_dialog),
-            ("nav_about", "info", self.open_about_dialog),
+        grouped_nav = [
+            (
+                "section_configs",
+                "configs",
+                [
+                    ("nav_free_configs", "free", self.open_free_configs_dialog),
+                    ("nav_warp_generate", "warp", lambda: self.open_warp_dialog("add")),
+                    ("nav_warp_setup", "warp", lambda: self.open_warp_dialog("internal")),
+                    ("nav_masque", "masque", self.open_masque_dialog),
+                    ("nav_youtube", "youtube", self.open_youtube_dialog),
+                    ("nav_telegram_proxy", "telegram", self.open_telegram_proxy_dialog),
+                    ("nav_donate", "donate", self.open_donate_dialog),
+                ],
+            ),
+            (
+                "section_bypass",
+                "bypass",
+                [
+                    ("nav_tunnel", "chain", lambda: self.open_server_editor(protocol=ProtocolType.CHAIN)),
+                    ("nav_psiphon", "psiphon", self.open_psiphon_dialog),
+                    ("nav_subscriptions", "sub", self.open_subscriptions_dialog),
+                    ("nav_routing", "route", self.open_routing_dialog),
+                    ("nav_geo_assets", "geo", self.open_geo_assets_dialog),
+                ],
+            ),
+            (
+                "section_scanners",
+                "scanners",
+                [
+                    ("nav_dns_scanner", "dns", self.open_dns_scanner_dialog),
+                    ("nav_ip_scanner", "radar", self.open_ip_scanner_dialog),
+                    ("nav_network_tools", "network", self.open_network_tools_dialog),
+                ],
+            ),
+            (
+                "section_system",
+                "system",
+                [
+                    ("nav_update", "update", self.open_update_dialog),
+                    ("nav_app_update", "download", self.open_app_update_dialog),
+                    ("nav_backup", "backup", self.open_backup_dialog),
+                    ("nav_settings", "settings", self.open_settings_dialog),
+                    ("nav_logcat", "log", self.open_logcat_dialog),
+                    ("nav_about", "info", self.open_about_dialog),
+                ],
+            ),
         ]
-        for key, ico_name, handler in nav_items:
-            btn = QPushButton(get_icon(ico_name, self._icon_color(), 16), f" {self._t(key)}")
-            btn.setObjectName("navBtn")
-            btn.setToolTip(self._t(key))
-            btn.clicked.connect(handler)
-            self.nav_layout.addWidget(btn)
-            self._nav_buttons.append((key, ico_name, btn))
+        for sec_key, help_key, items in grouped_nav:
+            self._add_sidebar_section(sec_key, help_key)
+            for key, ico_name, handler in items:
+                btn = QPushButton(get_icon(ico_name, self._icon_color(), 16), f" {self._t(key)}")
+                btn.setObjectName("navBtn")
+                btn.setToolTip(self._t(key))
+                btn.clicked.connect(handler)
+                self.nav_layout.addWidget(btn)
+                self._nav_buttons.append((key, ico_name, btn))
         self.nav_layout.addStretch(1)
 
         outer.addWidget(self.sidebar)
@@ -291,8 +349,15 @@ class MainWindow(QMainWindow, WorkerMixin):
         tb_l.addWidget(self.btn_filter)
         tb_l.addWidget(self.btn_fragment)
         tb_l.addWidget(self.cb_mode)
+        tb_l.addWidget(self._make_help_badge("mode"))
         tb_l.addWidget(self.btn_tools)
+        tb_l.addWidget(self._make_help_badge("toolbar"))
         right_l.addWidget(toolbar)
+
+        # Auto-Update Notification Banner (shown when a newer GitHub release is found)
+        self.update_banner = UpdateBanner(self)
+        self.update_banner.update_clicked.connect(self.open_app_update_dialog)
+        right_l.addWidget(self.update_banner)
 
         # Animated Loading Banner (shown during async ping/sub/connect operations)
         self.loading_banner = LoadingBanner(self)
@@ -304,10 +369,24 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.sub_tabs.currentChanged.connect(self._on_sub_tab_changed)
         right_l.addWidget(self.sub_tabs)
 
-        # Server Table
+        # Server Table + Header Strip with '?' Help Badge
         content_wrap = QWidget()
         cw_l = QVBoxLayout(content_wrap)
-        cw_l.setContentsMargins(10, 6, 10, 6)
+        cw_l.setContentsMargins(12, 6, 12, 8)
+        cw_l.setSpacing(6)
+
+        srv_hdr = QHBoxLayout()
+        srv_hdr.setContentsMargins(2, 0, 2, 0)
+        self.lbl_servers_header = QLabel(self._t("servers_header"))
+        self.lbl_servers_header.setObjectName("sectionHeader")
+        self.lbl_servers_count = QLabel("")
+        self.lbl_servers_count.setStyleSheet("color: #64748b; font-size: 11px; font-weight: 600;")
+        srv_hdr.addWidget(self.lbl_servers_header)
+        srv_hdr.addWidget(self.lbl_servers_count)
+        srv_hdr.addWidget(self._make_help_badge("servers"))
+        srv_hdr.addStretch(1)
+        cw_l.addLayout(srv_hdr)
+
         self.server_table = ServerTableWidget()
         self.server_table.server_selected.connect(self._on_server_selected)
         self.server_table.server_connect_requested.connect(self.connect_server_by_id)
@@ -349,6 +428,7 @@ class MainWindow(QMainWindow, WorkerMixin):
 
         sb_l.addWidget(self.conn_spinner)
         sb_l.addWidget(self.btn_test_status, 1)
+        sb_l.addWidget(self._make_help_badge("status_dock"))
         sb_l.addWidget(self.lbl_rot_badge)
         sb_l.addWidget(self.lbl_speed)
         sb_l.addWidget(self.btn_connect)
@@ -442,6 +522,11 @@ class MainWindow(QMainWindow, WorkerMixin):
         self.setWindowTitle(self._t("app_title"))
         self.chk_ads_block.setText(self._t("nav_ads_block"))
         self.chk_malicious_block.setText(self._t("nav_malicious_block"))
+        for title_key, lbl in self._section_headers:
+            lbl.setText(self._t(title_key))
+        for help_key, badge in self._help_badges:
+            badge.set_help_text(self._h(help_key))
+        self.lbl_servers_header.setText(self._t("servers_header"))
         color = self._icon_color()
         for key, ico_name, btn in self._nav_buttons:
             btn.setIcon(get_icon(ico_name, color, 16))
@@ -486,6 +571,7 @@ class MainWindow(QMainWindow, WorkerMixin):
         )
         active_id = self.core.current_profile.id if self.core.is_running and self.core.current_profile else ""
         self.server_table.populate(servers, selected_id=self.storage.settings.selected_server_id, active_id=active_id)
+        self.lbl_servers_count.setText(f"({len(servers):,})")
         rot = self.storage.settings.rotating
         self.lbl_rot_badge.setText("🔄 Rotating ON" if rot.enabled else "")
 
@@ -845,11 +931,11 @@ class MainWindow(QMainWindow, WorkerMixin):
             self.storage.update_server(srv)
             self.refresh_server_list()
 
-    # ---- Testing & Bulk Actions (Multi-Select Aware + Animated) ----
+    # ---- Testing & Bulk Actions (Multi-Select Aware + Parallel Live Streaming) ----
 
     def _target_servers_for_action(self, server_ids: list[str] | None = None) -> list[ServerProfile]:
         ids = server_ids if server_ids else (self.server_table.selected_server_ids() or self.server_table.visible_server_ids())
-        return [s for sid in ids if (s := self.storage.get_server(sid)) is not None]
+        return self.storage.get_servers_by_ids(ids)
 
     def tcping_selected_or_all(self) -> None:
         self.tcping_servers_by_ids(self.server_table.selected_server_ids() or self.server_table.visible_server_ids())
@@ -859,26 +945,31 @@ class MainWindow(QMainWindow, WorkerMixin):
         if not targets:
             return
         self._ping_cancel.clear()
-        self.loading_banner.show_loading(f"TCP Pinging {len(targets)} server(s)...", cancel_cb=self._ping_cancel.set)
+        total = len(targets)
+        self.loading_banner.show_loading(f"TCP Pinging {total:,} server(s) in parallel...", cancel_cb=self._ping_cancel.set)
 
         def _work(progress_cb=None):
-            done_count = 0
-            total = len(targets)
+            ok_count = 0
 
-            def _cb(_srv, _ms):
-                nonlocal done_count
-                done_count += 1
-                if progress_cb:
-                    progress_cb(int((done_count / max(1, total)) * 100), f"TCP Ping: {done_count}/{total}")
+            def _on_each(srv: ServerProfile, ms: int, done: int, tot: int):
+                nonlocal ok_count
+                if ms > 0:
+                    ok_count += 1
+                self.ping_cell_updated.emit(srv.id, ms)
+                if progress_cb and (done == tot or done % 10 == 0 or tot <= 30):
+                    progress_cb(
+                        int((done / max(1, tot)) * 100),
+                        f"TCP Ping: {done:,}/{tot:,} ({ok_count:,} reachable)",
+                    )
 
-            return batch_tcping(targets, cancel_event=self._ping_cancel, progress_cb=_cb)
+            return batch_tcping(targets, max_workers=64, cancel_event=self._ping_cancel, result_cb=_on_each)
 
         self.run_bg(
             _work,
             pass_progress=True,
             cancel_event=self._ping_cancel,
             on_progress=lambda _p, m: self.loading_banner.update_text(m),
-            on_ok=lambda _res: (self.loading_banner.hide_loading(), self.storage.save_servers(), self.refresh_server_list()),
+            on_ok=lambda _res: (self.loading_banner.hide_loading(), self.storage.save_servers()),
             on_err=lambda _e: self.loading_banner.hide_loading(),
         )
 
@@ -888,29 +979,48 @@ class MainWindow(QMainWindow, WorkerMixin):
     def realping_servers_by_ids(self, server_ids: list[str]) -> None:
         xray = self.core.get_xray_binary()
         if not xray:
-            QMessageBox.warning(self, "Xray Missing", "Download Mahsa Xray-core first via 'Update GFW Params & Core'.")
+            QMessageBox.warning(self, "Xray Missing", "Download Mahsa Xray-core first via 'Core & GFW Update'.")
             return
         targets = self._target_servers_for_action(server_ids)
         if not targets:
             return
         self._ping_cancel.clear()
-        self.loading_banner.show_loading(f"Real Delay testing {len(targets)} server(s)...", cancel_cb=self._ping_cancel.set)
+        total = len(targets)
+        self.loading_banner.show_loading(
+            f"Real Delay testing {total:,} server(s) in parallel...",
+            cancel_cb=self._ping_cancel.set,
+        )
 
         def _work(progress_cb=None):
-            total = len(targets)
-            for idx, srv in enumerate(targets, start=1):
-                if self._ping_cancel.is_set():
-                    break
-                srv.latency_ms = real_ping_profile(self.storage, xray, srv)
-                if progress_cb:
-                    progress_cb(int((idx / max(1, total)) * 100), f"Real Delay ({idx}/{total}): {srv.remarks} -> {srv.latency_ms} ms")
+            ok_count = 0
+
+            def _on_each(srv: ServerProfile, ms: int, done: int, tot: int):
+                nonlocal ok_count
+                if ms > 0:
+                    ok_count += 1
+                self.ping_cell_updated.emit(srv.id, ms)
+                if progress_cb and (done == tot or done % 5 == 0 or tot <= 30):
+                    progress_cb(
+                        int((done / max(1, tot)) * 100),
+                        f"Real Delay: {done:,}/{tot:,} ({ok_count:,} OK)",
+                    )
+
+            return batch_real_ping(
+                self.storage,
+                xray,
+                targets,
+                batch_size=32,
+                timeout=4.5,
+                cancel_event=self._ping_cancel,
+                result_cb=_on_each,
+            )
 
         self.run_bg(
             _work,
             pass_progress=True,
             cancel_event=self._ping_cancel,
-            on_progress=lambda _p, m: (self.loading_banner.update_text(m), self.refresh_server_list()),
-            on_ok=lambda _: (self.loading_banner.hide_loading(), self.storage.save_servers(), self.refresh_server_list()),
+            on_progress=lambda _p, m: self.loading_banner.update_text(m),
+            on_ok=lambda _res: (self.loading_banner.hide_loading(), self.storage.save_servers()),
             on_err=lambda _e: self.loading_banner.hide_loading(),
         )
 
@@ -1092,6 +1202,18 @@ class MainWindow(QMainWindow, WorkerMixin):
 
     def open_update_dialog(self) -> None:
         UpdateCoreAndGfwDialog(self.storage, self.core, self.assets_mgr, self).exec()
+
+    def check_app_updates_silent(self) -> None:
+        def _on_checked(info: UpdateInfo | None) -> None:
+            if info and info.has_update:
+                self._latest_update_info = info
+                msg = self._t("update_banner_msg").format(version=info.latest_version)
+                self.update_banner.show_update(msg, self._t("btn_update_now"))
+
+        self.run_bg(check_app_update, on_ok=_on_checked, on_err=lambda _e: None)
+
+    def open_app_update_dialog(self) -> None:
+        AppUpdateDialog(self._latest_update_info, self).exec()
 
     def open_settings_dialog(self) -> None:
         dlg = SettingsDialog(self.storage, self)

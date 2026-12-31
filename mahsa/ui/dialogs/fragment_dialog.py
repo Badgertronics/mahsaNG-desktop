@@ -11,13 +11,16 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLineEdit,
     QSpinBox,
     QVBoxLayout,
 )
 
 from mahsa.constants import FragmentMode, ISP_PRESETS, XUDP_QUIC_MODES
+from mahsa.i18n import tr_help
 from mahsa.models import FragmentSettings
+from mahsa.ui.widgets.modern_controls import HelpBadge
 
 
 class FragmentSettingsDialog(QDialog):
@@ -28,6 +31,11 @@ class FragmentSettingsDialog(QDialog):
         self.result_settings = copy.deepcopy(current)
 
         root = QVBoxLayout(self)
+        lang = getattr(getattr(getattr(parent, "storage", None), "settings", None), "language", "en")
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("fragment", lang), self))
+        root.addLayout(hdr)
 
         # ---- Fragmentation ----
         grp_frag = QGroupBox("TLS / Packet Fragmentation")

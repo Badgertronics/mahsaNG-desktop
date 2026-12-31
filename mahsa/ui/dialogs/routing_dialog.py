@@ -25,7 +25,9 @@ from PySide6.QtWidgets import (
 
 from mahsa.constants import DomainStrategy, RoutingMode
 from mahsa.core.assets_manager import AssetsManager
+from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
+from mahsa.ui.widgets.modern_controls import HelpBadge
 from mahsa.ui.widgets.spinner import SpinnerWidget
 from mahsa.ui.workers import WorkerMixin
 
@@ -38,6 +40,10 @@ class RoutingAndPerAppDialog(QDialog):
         self.resize(620, 560)
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("routing", storage.settings.language), self))
+        root.addLayout(hdr)
         top = QFormLayout()
         self.cb_mode = QComboBox()
         self.cb_mode.addItem("Global Proxy", RoutingMode.GLOBAL_PROXY.value)

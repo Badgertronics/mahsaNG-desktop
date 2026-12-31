@@ -19,7 +19,9 @@ from PySide6.QtWidgets import (
 )
 
 from mahsa.constants import ConnectionMode, ISP_PRESETS, LOG_LEVELS
+from mahsa.i18n import tr_help
 from mahsa.storage import StorageManager
+from mahsa.ui.widgets.modern_controls import HelpBadge
 
 
 class SettingsDialog(QDialog):
@@ -31,6 +33,10 @@ class SettingsDialog(QDialog):
         s = storage.settings
 
         root = QVBoxLayout(self)
+        hdr = QHBoxLayout()
+        hdr.addStretch(1)
+        hdr.addWidget(HelpBadge(tr_help("settings", s.language), self))
+        root.addLayout(hdr)
         tabs = QTabWidget()
         root.addWidget(tabs, 1)
 
@@ -40,7 +46,9 @@ class SettingsDialog(QDialog):
         self.cb_lang = QComboBox()
         self.cb_lang.addItem("English (LTR)", "en")
         self.cb_lang.addItem("فارسی (Persian RTL)", "fa")
-        self.cb_lang.setCurrentIndex(1 if s.language == "fa" else 0)
+        self.cb_lang.addItem("简体中文 (Chinese)", "zh")
+        lidx = self.cb_lang.findData(s.language)
+        self.cb_lang.setCurrentIndex(lidx if lidx >= 0 else 0)
 
         self.cb_theme = QComboBox()
         self.cb_theme.addItem("Dark", "dark")
@@ -68,6 +76,8 @@ class SettingsDialog(QDialog):
         self.chk_tray.setChecked(s.minimize_to_tray)
         self.chk_autoconn = QCheckBox("Auto-connect on launch")
         self.chk_autoconn.setChecked(s.auto_connect_on_start)
+        self.chk_auto_update = QCheckBox("Automatically check for GitHub app updates on startup")
+        self.chk_auto_update.setChecked(s.auto_check_updates)
 
         fg.addRow("Language:", self.cb_lang)
         fg.addRow("Theme:", self.cb_theme)
@@ -76,6 +86,7 @@ class SettingsDialog(QDialog):
         fg.addRow("", self.chk_confirm_rm)
         fg.addRow("", self.chk_tray)
         fg.addRow("", self.chk_autoconn)
+        fg.addRow("", self.chk_auto_update)
         tabs.addTab(w_gen, "General & UI")
 
         # ---- Proxy & Core ----
@@ -164,6 +175,7 @@ class SettingsDialog(QDialog):
         s.confirm_remove = self.chk_confirm_rm.isChecked()
         s.minimize_to_tray = self.chk_tray.isChecked()
         s.auto_connect_on_start = self.chk_autoconn.isChecked()
+        s.auto_check_updates = self.chk_auto_update.isChecked()
 
         s.socks_port = self.sp_socks.value()
         s.http_port = self.sp_http.value()

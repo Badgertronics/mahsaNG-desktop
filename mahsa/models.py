@@ -320,6 +320,7 @@ class AppSettings:
     confirm_remove: bool = True
     minimize_to_tray: bool = True
     auto_connect_on_start: bool = False
+    auto_check_updates: bool = True
     custom_xray_path: str = ""
     isp: str = "mci"
     remote_config_url: str = ""
